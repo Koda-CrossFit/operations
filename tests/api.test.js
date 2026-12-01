@@ -2110,8 +2110,8 @@ test('monthly: says nothing about a month from before the first week', () => {
 test('every manager action needs the code', () => {
   const gas = built();
   gas.setNow(at(MON, '10:00'));
-  const reads = ['mgrCheck', 'mgrOverview', 'mgrBoard', 'mgrHours', 'mgrRecurring'];
-  const writes = ['mgrOneOffAdd', 'mgrOneOffEdit', 'mgrOneOffDelete', 'mgrAssign', 'mgrTaskDone', 'mgrTaskRemove', 'mgrRebuild', 'mgrRemind', 'mgrHoursAdd', 'mgrHoursEdit', 'mgrHoursDelete', 'mgrRecurringAdd', 'mgrRecurringEdit'];
+  const reads = ['mgrCheck', 'mgrOverview', 'mgrBoard', 'mgrHours', 'mgrRecurring', 'mgrProjects'];
+  const writes = ['mgrOneOffAdd', 'mgrOneOffEdit', 'mgrOneOffDelete', 'mgrAssign', 'mgrTaskDone', 'mgrTaskRemove', 'mgrRebuild', 'mgrRemind', 'mgrHoursAdd', 'mgrHoursEdit', 'mgrHoursDelete', 'mgrRecurringAdd', 'mgrRecurringEdit', 'mgrProjectAdd', 'mgrProjectEdit', 'mgrProjectOrder', 'mgrProjectRemove', 'mgrProjectReopen', 'adminEnsureTabs'];
   const snapshot = JSON.stringify([gas.rows('Schedule'), gas.rows('One-Offs'), gas.rows('Hours'), gas.rows('Tasks')]);
   reads.forEach((action) => refused(gas.get({ action, code: 'wrong' }), /manager code/));
   reads.concat(writes).forEach((action) => {
@@ -2266,7 +2266,7 @@ test('mgrHours: each person\'s tasks and write-ins for the month, up to today, n
 
   const report = ok(gas.get({ action: 'mgrHours', code: CODE, month: '2026-11' }));
   const ana = report.people.find((person) => person.name === 'Ana');
-  ana.tasks.forEach((task) => deepKeys(task, ['id', 'date', 'dayLabel', 'title', 'status', 'doneAt', 'minutes', 'covering', 'rolled', 'note'], 'mgrHours task'));
+  ana.tasks.forEach((task) => deepKeys(task, ['id', 'date', 'dayLabel', 'title', 'status', 'doneAt', 'minutes', 'covering', 'rolled', 'project', 'note'], 'mgrHours task'));
   assert.ok(ana.tasks.every((task) => task.date <= TUE), 'nothing after today');
   assert.ok(gas.rows('Schedule').some((row) => row.Name === 'Ana' && row.Date > TUE), 'though she has later work');
   const shownMon = ana.tasks.filter((task) => task.date === MON);
@@ -2436,12 +2436,13 @@ function checkWeek(week, label) {
 }
 
 function checkBootShape(boot) {
-  deepKeys(boot, ['ok', 'now', 'me', 'today', 'clock', 'week', 'availability', 'timeOff', 'hours'], 'boot');
+  deepKeys(boot, ['ok', 'now', 'me', 'today', 'clock', 'week', 'availability', 'timeOff', 'hours', 'projects'], 'boot');
+  boot.projects.forEach((project) => deepKeys(project, ['id', 'title', 'details', 'forYou', 'takenBy', 'mine', 'lastWorked'], 'project'));
   deepKeys(boot.now, ['iso', 'date', 'day', 'label', 'hour', 'minute'], 'now');
   deepKeys(boot.me, ['name', 'type', 'setDays', 'manager'], 'me');
   deepKeys(boot.today, ['date', 'closed', 'tasks', 'openTasks', 'next', 'extras'], 'today');
   if (boot.today.next) deepKeys(boot.today.next, ['date', 'label', 'count'], 'next');
-  boot.today.tasks.concat(boot.today.openTasks).forEach((task) => deepKeys(task, TASK_KEYS, 'task'));
+  boot.today.tasks.concat(boot.today.openTasks).forEach((task) => deepKeys(task, task.kind === 'project' ? TASK_KEYS.concat(['projectId']) : TASK_KEYS, 'task'));
   deepKeys(boot.clock, ['status', 'entry', 'stale'], 'clock');
   if (boot.clock.entry) deepKeys(boot.clock.entry, ENTRY_KEYS, 'clock entry');
   boot.clock.stale.forEach((entry) => deepKeys(entry, ENTRY_KEYS, 'stale entry'));
@@ -2547,7 +2548,7 @@ test('availability weeks: a Saturday sees the coming week as past due, and Monda
 test('setup: lays out every tab, with frozen bold headers and the seed data', () => {
   const gas = world();
   const book = gas.book();
-  const expected = ['Staff', 'Tasks', 'One-Offs', 'Availability', 'Time Off', 'Schedule', 'Hours', 'Monthly Hours', 'Log', 'Settings', 'Closed Days', 'Extra Work'];
+  const expected = ['Staff', 'Tasks', 'One-Offs', 'Availability', 'Time Off', 'Schedule', 'Hours', 'Monthly Hours', 'Log', 'Settings', 'Closed Days', 'Extra Work', 'Projects'];
   assert.deepStrictEqual(book.getSheets().map((sheet) => sheet.getName()).sort(), expected.slice().sort());
   assert.strictEqual(book.getSheetByName('Sheet1'), null, 'the blank first tab is gone');
   assert.strictEqual(book.getSpreadsheetTimeZone(), 'America/Denver');
@@ -3959,4 +3960,169 @@ test('mgrRecurringEdit: an existing daily task can change from the site, and a h
   assert.ok(!rows.some((row) => row.Date === SAT && row.Status === 'open'), "Saturday's came off");
   assert.ok(rows.some((row) => row.ID === `task|T01|${THU}` && row.Name === 'Ben'), 'the one placed by hand stayed');
   assert.ok(reply.removed >= 1);
+});
+
+/* ------------------------------------------------------------------- projects ---- */
+
+const projectsOf = (gas, name) => ok(gas.get({ action: 'boot', name })).projects;
+const addProject = (gas, fields) => ok(gas.post({ action: 'mgrProjectAdd', code: CODE, by: 'Max', ...fields }));
+const projectRows = (gas, id) => gas.rows('Schedule').filter((row) => row['Project ID'] === id);
+
+test('projects: managers add them, new ones go last, and staff see the ones they may take, top first', () => {
+  const gas = built();
+  gas.setNow(at(TUE, '09:00'));
+  refused(gas.post({ action: 'mgrProjectAdd', code: CODE, by: 'Max', title: '  ' }), /what the project is/);
+  refused(gas.post({ action: 'mgrProjectAdd', code: CODE, by: 'Max', title: 'x', who: ['Nobody'] }), /.+/);
+  const signs = addProject(gas, { title: 'Hang the HYROX signs', details: 'Expansion area' });
+  const shelves = addProject(gas, { title: 'Organize the red shelving' });
+  const sell = addProject(gas, { title: 'Sell the old plyo boxes', who: ['Mia'] });
+  deepKeys(sell, ['ok', 'id', 'open', 'done', 'staffNames'], 'mgrProjectAdd');
+  sell.open.forEach((item) => deepKeys(item, ['id', 'title', 'details', 'who', 'status', 'takenBy', 'lastWorked', 'doneBy', 'doneAt'], 'manager project'));
+  assert.deepStrictEqual(sell.open.map((item) => item.title), ['Hang the HYROX signs', 'Organize the red shelving', 'Sell the old plyo boxes']);
+  assert.deepStrictEqual(gas.rows('Projects').map((row) => [row.Project, row.Order, row.Status, row.Who, row['Added By']]), [
+    ['Hang the HYROX signs', 1, 'open', '', 'Max'],
+    ['Organize the red shelving', 2, 'open', '', 'Max'],
+    ['Sell the old plyo boxes', 3, 'open', 'Mia', 'Max'],
+  ]);
+  assert.deepStrictEqual(projectsOf(gas, 'Ana').map((item) => [item.title, item.details, item.forYou]), [['Hang the HYROX signs', 'Expansion area', false], ['Organize the red shelving', '', false]], 'one set aside for Mia stays off Ana\'s list');
+  assert.deepStrictEqual(projectsOf(gas, 'Mia').map((item) => [item.title, item.forYou]), [['Hang the HYROX signs', false], ['Organize the red shelving', false], ['Sell the old plyo boxes', true]]);
+
+  const reordered = ok(gas.post({ action: 'mgrProjectOrder', code: CODE, by: 'Max', ids: [shelves.id, signs.id] }));
+  assert.deepStrictEqual(reordered.open.map((item) => item.title), ['Organize the red shelving', 'Hang the HYROX signs', 'Sell the old plyo boxes'], 'any the page left out keep their place after');
+  assert.deepStrictEqual(projectsOf(gas, 'Ana').map((item) => item.title), ['Organize the red shelving', 'Hang the HYROX signs']);
+  assert.deepStrictEqual(ok(gas.post({ action: 'mgrProjectOrder', code: CODE, by: 'Max', ids: [sell.id, 'P-nope', shelves.id, signs.id] })).open.map((item) => item.title), ['Sell the old plyo boxes', 'Organize the red shelving', 'Hang the HYROX signs'], 'an ID it does not know is skipped');
+
+  ok(gas.post({ action: 'mgrProjectEdit', code: CODE, by: 'Max', id: signs.id, title: 'Hang the HYROX signs and banner' }));
+  assert.ok(projectsOf(gas, 'Ana').some((item) => item.title === 'Hang the HYROX signs and banner'));
+  assert.ok(!/@/.test(JSON.stringify(ok(gas.get({ action: 'boot', name: 'Ana' })).projects)), 'no email addresses');
+  ['project added', 'projects reordered', 'project edited'].forEach((action) => assert.ok(gas.rows('Log').some((line) => line.Action === action && line.Who === 'Max'), action));
+});
+
+test("projects: taking one puts it on today's list, nobody else can have it too, and it can go back", () => {
+  const gas = built();
+  gas.setNow(at(TUE, '09:00'));
+  const shelves = addProject(gas, { title: 'Organize the red shelving', details: 'Top two shelves first' });
+  const taken = ok(gas.post({ action: 'projectTake', name: 'Ben', id: shelves.id }));
+  const task = taken.today.tasks.find((one) => one.kind === 'project');
+  assert.deepStrictEqual([task.id, task.title, task.details, task.projectId, task.done], [`project|${shelves.id}|${TUE}|Ben`, 'Organize the red shelving', 'Top two shelves first', shelves.id, false]);
+  assert.ok(!('minutes' in task), 'staff never see minutes');
+  assert.deepStrictEqual(taken.projects.map((item) => [item.mine, item.takenBy]), [[true, 'Ben']]);
+  const row = projectRows(gas, shelves.id)[0];
+  assert.deepStrictEqual([row.Name, row.Date, row.Day, row['Week Of'], row.Source, row.Status, row['Task ID'], row['One-Off ID']], ['Ben', TUE, 'Tue', MON, 'project', 'open', '', '']);
+
+  ok(gas.post({ action: 'projectTake', name: 'Ben', id: shelves.id }), 'taking it again changes nothing');
+  assert.strictEqual(projectRows(gas, shelves.id).length, 1);
+  refused(gas.post({ action: 'projectTake', name: 'Ana', id: shelves.id }), /Ben already has that one today/);
+  assert.deepStrictEqual(projectsOf(gas, 'Ana').map((item) => [item.takenBy, item.mine]), [['Ben', false]]);
+  const board = ok(gas.get({ action: 'mgrBoard', code: CODE, weekOf: MON }));
+  const bens = board.days.find((day) => day.date === TUE).groups.find((group) => group.name === 'Ben');
+  assert.ok(bens.tasks.some((one) => one.kind === 'project' && one.title === 'Organize the red shelving'), 'it shows on Manage, Week too');
+  assert.strictEqual(ok(gas.get({ action: 'mgrProjects', code: CODE })).open[0].takenBy, 'Ben');
+
+  const back = ok(gas.post({ action: 'projectBack', name: 'Ben', id: shelves.id }));
+  assert.ok(!back.today.tasks.some((one) => one.kind === 'project'));
+  assert.deepStrictEqual(back.projects.map((item) => [item.mine, item.takenBy]), [[false, '']]);
+  assert.strictEqual(projectRows(gas, shelves.id).length, 0, 'put back the same day, nothing of it is kept');
+  ok(gas.post({ action: 'projectBack', name: 'Ben', id: shelves.id }), 'putting it back twice is fine');
+  ok(gas.post({ action: 'projectTake', name: 'Ana', id: shelves.id }), 'now Ana can take it');
+
+  refused(gas.post({ action: 'projectTake', name: 'Ana', id: 'P-nope' }), /can't find/);
+  const mias = addProject(gas, { title: 'Sell the plyo boxes', who: ['Mia'] });
+  refused(gas.post({ action: 'projectTake', name: 'Ana', id: mias.id }), /set aside for someone else/);
+  const mine = ok(gas.post({ action: 'projectTake', name: 'Mia', id: mias.id }));
+  assert.ok(mine.today.tasks.some((one) => one.projectId === mias.id), 'a manager can take one set aside for them');
+  ['project taken', 'project put back'].forEach((action) => assert.ok(gas.rows('Log').some((line) => line.Action === action), action));
+});
+
+test('projects: checking one off finishes it, and one left unfinished goes back on the list overnight', () => {
+  const gas = built();
+  gas.setNow(at(TUE, '09:00'));
+  const shelves = addProject(gas, { title: 'Organize the red shelving' });
+  const boxes = addProject(gas, { title: 'Fix the boxes' });
+  ok(gas.post({ action: 'clockIn', name: 'Ben' }));
+  ok(gas.post({ action: 'projectTake', name: 'Ben', id: shelves.id }));
+  ok(gas.post({ action: 'projectTake', name: 'Ben', id: boxes.id }));
+  gas.setNow(at(TUE, '15:00'));
+  const shelfRow = `project|${shelves.id}|${TUE}|Ben`;
+  ok(gas.post({ action: 'taskToggle', name: 'Ben', id: shelfRow, done: true }));
+  ok(gas.post({ action: 'clockOut', name: 'Ben' }));
+  assert.deepStrictEqual(projectsOf(gas, 'Ana').map((item) => item.title), ['Fix the boxes'], 'a done project leaves the list');
+  const done = ok(gas.get({ action: 'mgrProjects', code: CODE })).done;
+  assert.deepStrictEqual(done.map((item) => [item.title, item.doneBy, item.doneAt]), [['Organize the red shelving', 'Ben', 'Tue, Nov 10 at 3:00 PM']]);
+
+  ok(gas.post({ action: 'taskToggle', name: 'Ben', id: shelfRow, done: false }));
+  assert.strictEqual(projectsOf(gas, 'Ana').length, 2, 'unchecked, it is open again');
+  ok(gas.post({ action: 'taskToggle', name: 'Ben', id: shelfRow, done: true }));
+
+  const ben = () => ok(gas.get({ action: 'mgrHours', code: CODE, month: '2026-11' })).people.find((person) => person.name === 'Ben');
+  assert.ok(!ben().entries.some((entry) => entry.long), 'six hours on projects is not a long day');
+
+  gas.setNow(at(WED, '00:35'));
+  assert.deepStrictEqual(gas.tick().failed, []);
+  gas.setNow(at(WED, '09:00'));
+  assert.strictEqual(projectRows(gas, boxes.id)[0].Status, 'returned');
+  assert.deepStrictEqual(projectsOf(gas, 'Ana').map((item) => [item.title, item.takenBy, item.lastWorked]), [['Fix the boxes', '', { name: 'Ben', label: 'Tue, Nov 10' }]], 'back on the list, saying who worked on it');
+  assert.ok(!ok(gas.get({ action: 'boot', name: 'Ben' })).today.tasks.some((one) => one.kind === 'project'), 'it does not roll onto his next day');
+  const board = ok(gas.get({ action: 'mgrBoard', code: CODE, weekOf: MON }));
+  assert.ok(!board.days.some((day) => day.groups.some((group) => group.tasks.some((one) => one.id === `project|${boxes.id}|${TUE}|Ben`))), 'it leaves the board');
+  assert.deepStrictEqual(
+    ben().tasks.filter((one) => one.project).map((one) => [one.title, one.status]).sort(),
+    [['Fix the boxes', 'returned'], ['Organize the red shelving', 'done']],
+    'Hours still shows both under Tuesday'
+  );
+  assert.ok(gas.rows('Log').some((line) => line.Action === 'nightly roll' && /1 back to projects/.test(line.Details)));
+  ok(gas.post({ action: 'projectTake', name: 'Ana', id: boxes.id }), 'anyone can take it the next day');
+});
+
+test('projects: removing one takes it off the list and off anyone\'s list today, and a done one can be reopened', () => {
+  const gas = built();
+  gas.setNow(at(TUE, '09:00'));
+  const shelves = addProject(gas, { title: 'Organize the red shelving' });
+  const boxes = addProject(gas, { title: 'Fix the boxes' });
+  ok(gas.post({ action: 'projectTake', name: 'Ben', id: shelves.id }));
+  const removed = ok(gas.post({ action: 'mgrProjectRemove', code: CODE, by: 'Mia', id: shelves.id }));
+  assert.deepStrictEqual(removed.open.map((item) => item.title), ['Fix the boxes']);
+  assert.strictEqual(gas.rows('Projects').find((row) => row.ID === shelves.id).Status, 'removed', 'the row stays, marked removed');
+  assert.ok(!ok(gas.get({ action: 'boot', name: 'Ben' })).today.tasks.some((one) => one.kind === 'project'), "gone from Ben's list");
+  refused(gas.post({ action: 'projectTake', name: 'Ana', id: shelves.id }), /can't find/);
+
+  ok(gas.post({ action: 'projectTake', name: 'Ana', id: boxes.id }));
+  ok(gas.post({ action: 'taskToggle', name: 'Ana', id: `project|${boxes.id}|${TUE}|Ana`, done: true }));
+  refused(gas.post({ action: 'projectTake', name: 'Ben', id: boxes.id }), /already done/);
+  refused(gas.post({ action: 'projectBack', name: 'Ana', id: boxes.id }), /already checked that one off/);
+  const reopened = ok(gas.post({ action: 'mgrProjectReopen', code: CODE, by: 'Mia', id: boxes.id }));
+  assert.deepStrictEqual([reopened.open.map((item) => item.title), reopened.done.length], [['Fix the boxes'], 0]);
+  const again = ok(gas.post({ action: 'projectTake', name: 'Ana', id: boxes.id }));
+  assert.ok(again.today.tasks.some((one) => one.projectId === boxes.id && !one.done), 'Ana can take it again the same day');
+  assert.ok(again.today.tasks.some((one) => one.projectId === boxes.id && one.done), 'and the earlier check-off still shows');
+  const ids = gas.rows('Schedule').map((row) => row.ID);
+  assert.strictEqual(new Set(ids).size, ids.length, 'every row keeps its own ID');
+  ['project removed', 'project reopened'].forEach((action) => assert.ok(gas.rows('Log').some((line) => line.Action === action && line.Who === 'Mia'), action));
+});
+
+test('adminEnsureTabs: a sheet made before Projects keeps working, then gets the tab and the Project ID column', () => {
+  const gas = built();
+  const book = gas.book();
+  book.deleteSheet(book.getSheetByName('Projects'));
+  gas.state.properties.delete('PROJECTS_TAB');
+  const schedule = gas.sheet('Schedule');
+  const values = schedule.getDataRange().getValues();
+  const width = values[0].indexOf('Project ID');
+  assert.ok(width > 0);
+  schedule.clear();
+  schedule.getRange(1, 1, values.length, width).setValues(values.map((row) => row.slice(0, width)));
+  gas.setNow(at(TUE, '09:00'));
+  assert.deepStrictEqual(ok(gas.get({ action: 'boot', name: 'Ana' })).projects, [], 'the site still opens, with no projects');
+  assert.deepStrictEqual(ok(gas.get({ action: 'mgrProjects', code: CODE })).open, []);
+  assert.ok(gas.state.batchRanges.slice(-1)[0].every((range) => !/Projects/.test(range)), 'and the batch never asks for the missing tab');
+
+  refused(gas.post({ action: 'adminEnsureTabs', code: 'wrong' }), /manager code/);
+  assert.deepStrictEqual(ok(gas.post({ action: 'adminEnsureTabs', code: CODE })).added, ['Projects', 'Schedule: Project ID']);
+  assert.ok(book.getSheetByName('Projects'));
+  assert.strictEqual(schedule.getDataRange().getValues()[0].slice(-1)[0], 'Project ID');
+  assert.deepStrictEqual(ok(gas.post({ action: 'adminEnsureTabs', code: CODE })).added, [], 'running it again adds nothing');
+  const shelves = addProject(gas, { title: 'Organize the red shelving' });
+  ok(gas.post({ action: 'projectTake', name: 'Ben', id: shelves.id }));
+  assert.strictEqual(projectRows(gas, shelves.id).length, 1);
+  assert.ok(gas.state.batchRanges.slice(-1)[0].some((range) => /Projects/.test(range)), 'from then on the batch reads it');
 });

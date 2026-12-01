@@ -244,7 +244,12 @@ function nightlyRoll_() {
 
     var missed = [];
     var rolling = [];
+    var returned = [];
     before.forEach(function (row) {
+      if (row.projectId) {
+        returned.push(row); // a project nobody finished goes back on the Projects list for anyone to take
+        return;
+      }
       if (row.oneOffId) {
         rolling.push(row);
         return;
@@ -262,6 +267,9 @@ function nightlyRoll_() {
     missed.forEach(function (row) {
       updateRow_(TABS_.SCHEDULE, row._row, { Status: 'missed' });
     });
+    returned.forEach(function (row) {
+      updateRow_(TABS_.SCHEDULE, row._row, { Status: 'returned' });
+    });
     var notDone = missed.filter(staysPut_);
     if (notDone.length) {
       bestEffort_('not done alert', function () {
@@ -269,7 +277,7 @@ function nightlyRoll_() {
       });
     }
     rollRows_(rolling, rollTo, info);
-    log_('system', 'nightly roll', missed.length + ' missed, ' + rolling.length + ' rolled to ' + rollTo);
+    log_('system', 'nightly roll', missed.length + ' missed, ' + rolling.length + ' rolled to ' + rollTo + (returned.length ? ', ' + returned.length + ' back to projects' : ''));
   }
 
   flagMissingClockOuts_(info);

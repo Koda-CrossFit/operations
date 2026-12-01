@@ -449,7 +449,9 @@ function readBatch_() {
     if (denver_(new Date(2026, 6, 1, 12), 'HH') !== '12') throw new Error("The script's clock isn't on Denver time, and serialToDate_ needs it to be.");
     if (cache.wrote) SpreadsheetApp.flush();
     cache.wrote = false;
-    var tabs = Object.keys(HEADERS_);
+    var tabs = Object.keys(HEADERS_).filter(function (tab) {
+      return tab !== TABS_.PROJECTS || projectsReady_(); // asking for a tab the sheet doesn't have would fail the whole batch
+    });
     var reply = Sheets.Spreadsheets.Values.batchGet(id, {
       ranges: tabs.map(batchRange_),
       valueRenderOption: 'UNFORMATTED_VALUE',
@@ -845,6 +847,42 @@ function oneOffs_() {
   });
 }
 
+/** Whether the sheet has its Projects tab yet. Setup and adminEnsureTabs say so once they've made it. */
+function projectsReady_() {
+  var cache = req_();
+  if (cache.projectsReady === undefined) cache.projectsReady = PropertiesService.getScriptProperties().getProperty(PROP_PROJECTS_) === '1';
+  return cache.projectsReady;
+}
+
+/** The Projects tab, top priority first: lowest Order, then the order of the rows. Nothing at all on a sheet without the tab yet. */
+function projects_() {
+  if (!projectsReady_()) return [];
+  return typed_(TABS_.PROJECTS, function (rows) {
+    return rows
+      .map(function (row) {
+        return {
+          id: text_(row['ID']),
+          order: Number(row['Order']) || 0,
+          title: text_(row['Project']),
+          details: text_(row['Details']),
+          who: parseList_(row['Who']),
+          status: text_(row['Status']).toLowerCase() || 'open',
+          added: toDate_(row['Added']),
+          addedBy: text_(row['Added By']),
+          doneBy: text_(row['Done By']),
+          doneAt: toDate_(row['Done At']),
+          _row: row._row,
+        };
+      })
+      .filter(function (item) {
+        return item.id && item.title;
+      })
+      .sort(function (a, b) {
+        return a.order - b.order || a._row - b._row;
+      });
+  });
+}
+
 function availabilityRows_() {
   return typed_(TABS_.AVAILABILITY, function (rows) {
     return rows
@@ -938,7 +976,7 @@ function scheduleRows_() {
   var live = cache.typed[SCHEDULE_LIVE_];
   if (live && live.from === all) return live.rows;
   var rows = all.filter(function (row) {
-    return row.status !== 'removed';
+    return row.status !== 'removed' && row.status !== 'returned'; // a project nobody finished went back to the list
   });
   cache.typed[SCHEDULE_LIVE_] = { from: all, rows: rows };
   return rows;
@@ -968,6 +1006,7 @@ function scheduleRowsAll_() {
           doneBy: text_(row['Done By']),
           note: text_(row['Note']),
           rolledFrom: row['Rolled From'],
+          projectId: text_(row['Project ID']),
           _row: row._row,
         };
       })

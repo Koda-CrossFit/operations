@@ -86,6 +86,12 @@ function resetWorld(options) {
 
   post({ action: 'timeOffAdd', name: 'Gus', from: '2026-11-12', to: '2026-11-12', note: 'Visiting family' });
 
+  // Projects anyone can take, top priority first, and one set aside for a manager.
+  post({ action: 'mgrProjectAdd', code: MANAGER_CODE, by: 'Max', title: 'Hang the HYROX signs in the expansion area', details: 'The ladder is in the back hallway' });
+  post({ action: 'mgrProjectAdd', code: MANAGER_CODE, by: 'Max', title: 'Organize the open gym shelving' });
+  post({ action: 'mgrProjectAdd', code: MANAGER_CODE, by: 'Max', title: 'Mount the new cameras' });
+  post({ action: 'mgrProjectAdd', code: MANAGER_CODE, by: 'Mia', title: 'List the old boxes for sale', who: ['Mia'] });
+
   // The real Friday 7 AM run.
   gas.setNow('2026-11-06T07:00:00-07:00');
   gas.tick();

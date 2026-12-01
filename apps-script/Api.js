@@ -60,6 +60,8 @@ function actionTable_() {
     taskToggle: { run: apiTaskToggle_, write: true },
     taskNote: { run: apiTaskNote_, write: true },
     taskClaim: { run: apiTaskClaim_, write: true },
+    projectTake: { run: apiProjectTake_, write: true },
+    projectBack: { run: apiProjectBack_, write: true },
     clockIn: { run: apiClockIn_, write: true },
     clockOut: { run: apiClockOut_, write: true },
     clockFix: { run: apiClockFix_, write: true },
@@ -72,6 +74,13 @@ function actionTable_() {
     mgrBoard: { run: apiMgrBoard_, manager: true },
     mgrHours: { run: apiMgrHours_, manager: true },
     mgrRecurring: { run: apiMgrRecurring_, manager: true },
+    mgrProjects: { run: apiMgrProjects_, manager: true },
+    mgrProjectAdd: { run: apiMgrProjectAdd_, manager: true, write: true },
+    mgrProjectEdit: { run: apiMgrProjectEdit_, manager: true, write: true },
+    mgrProjectOrder: { run: apiMgrProjectOrder_, manager: true, write: true },
+    mgrProjectRemove: { run: apiMgrProjectRemove_, manager: true, write: true },
+    mgrProjectReopen: { run: apiMgrProjectReopen_, manager: true, write: true },
+    adminEnsureTabs: { run: apiAdminEnsureTabs_, manager: true, write: true },
     mgrRecurringAdd: { run: apiMgrRecurringAdd_, manager: true, write: true },
     mgrRecurringEdit: { run: apiMgrRecurringEdit_, manager: true, write: true },
     mgrOneOffAdd: { run: apiMgrOneOffAdd_, manager: true, write: true, notify: true },
@@ -326,9 +335,10 @@ function taskView_(row) {
     doneAt: row.status === 'done' ? timeLabel_(row.doneAt) : '',
     note: row.note,
     date: row.date,
-    kind: row.oneOffId ? 'oneoff' : /^set\|/.test(row.id) ? 'set' : 'recurring',
+    kind: row.projectId ? 'project' : row.oneOffId ? 'oneoff' : /^set\|/.test(row.id) ? 'set' : 'recurring',
     rolled: !!row.rolledFrom,
   };
+  if (row.projectId) view.projectId = row.projectId;
   var item = row.oneOffId ? oneOffNamed_(row.oneOffId) : null;
   if (item && row.minutes < item.minutes) view.partial = true;
   return view;
@@ -580,6 +590,7 @@ function apiBoot_(req) {
     availability: { weeks: availabilityWeeks_(person, info) },
     timeOff: timeOffView_(person, info),
     hours: hoursView_(person, info),
+    projects: projectsView_(person, info),
   };
 }
 
@@ -1083,6 +1094,10 @@ function apiTaskToggle_(req) {
   if (row.oneOffId) {
     var item = oneOffNamed_(row.oneOffId);
     if (item && item.status !== 'deleted') updateRow_(TABS_.ONE_OFFS, item._row, done ? { Status: 'done', 'Done By': person.name, 'Done At': now } : { Status: 'open', 'Done By': '', 'Done At': '' });
+  }
+  if (row.projectId) {
+    var project = projectNamed_(row.projectId);
+    if (project && project.status !== 'removed') updateRow_(TABS_.PROJECTS, project._row, done ? { Status: 'done', 'Done By': person.name, 'Done At': now } : { Status: 'open', 'Done By': '', 'Done At': '' });
   }
   log_(person.name, done ? 'task done' : 'task undone', row.title + ' (' + row.date + ')');
   return { doneAt: done ? timeLabel_(now) : '' };
@@ -1798,6 +1813,326 @@ function apiMgrOneOffDelete_(req) {
 
 /* ---------------------------------------------------------- managers: the week ---- */
 
+/* ------------------------------------------------------------------ projects ---- */
+
+function projectNamed_(id) {
+  return projects_().filter(function (item) {
+    return item.id === text_(id);
+  })[0];
+}
+
+function requireProject_(id) {
+  var item = projectNamed_(id);
+  if (!item || item.status === 'removed') fail_("We can't find that project. It may have been taken off the list.");
+  return item;
+}
+
+function mayTakeProject_(person, item) {
+  return !item.who.length || item.who.indexOf(person.name) >= 0;
+}
+
+/** Who has each project today (a row not done yet), and the last day someone worked on it without finishing. */
+function projectDays_(info) {
+  var today = Object.create(null);
+  var last = Object.create(null);
+  scheduleRowsAll_().forEach(function (row) {
+    if (!row.projectId) return;
+    if (row.date === info.date && row.status === 'open') today[row.projectId] = row;
+    if (row.status === 'returned' && (!last[row.projectId] || row.date > last[row.projectId].date)) last[row.projectId] = row;
+  });
+  return { today: today, last: last };
+}
+
+function lastWorkedView_(row) {
+  return row ? { name: row.name, label: dayLabel_(row.date) } : null;
+}
+
+/** The Projects tab for one person: the open projects they may take, top priority first. */
+function projectsView_(person, info) {
+  var days = projectDays_(info);
+  return projects_()
+    .filter(function (item) {
+      return item.status === 'open' && mayTakeProject_(person, item);
+    })
+    .map(function (item) {
+      var row = days.today[item.id];
+      return {
+        id: item.id,
+        title: item.title,
+        details: item.details,
+        forYou: item.who.length > 0,
+        takenBy: row ? row.name : '',
+        mine: !!row && row.name === person.name,
+        lastWorked: lastWorkedView_(days.last[item.id]),
+      };
+    });
+}
+
+/** 'project|P-1a2b3c|2026-12-01|David', with a count on the end if that one is already used today. */
+function projectRowId_(id, date, name) {
+  var base = 'project|' + id + '|' + date + '|' + name;
+  var used = Object.create(null);
+  scheduleRowsAll_().forEach(function (row) {
+    used[row.id] = true;
+  });
+  if (!used[base]) return base;
+  for (var n = 2; ; n++) if (!used[base + '|' + n]) return base + '|' + n;
+}
+
+/** A staff member takes a project: it goes on their list for today. Taking one you already have changes nothing. */
+function apiProjectTake_(req) {
+  var person = requireStaff_(req.name);
+  var item = requireProject_(req.id);
+  var info = nowInfo_();
+  if (item.status === 'done') fail_('That project is already done.');
+  if (!mayTakeProject_(person, item)) fail_('That project is set aside for someone else.');
+  var row = projectDays_(info).today[item.id];
+  if (row && row.name !== person.name) fail_(row.name + ' already has that one today.');
+  if (!row) {
+    ensureColumns_(TABS_.SCHEDULE, ['Project ID']);
+    appendRows_(TABS_.SCHEDULE, [
+      {
+        ID: projectRowId_(item.id, info.date, person.name),
+        'Week Of': info.monday,
+        Date: info.date,
+        Day: dayKey_(info.date),
+        Name: person.name,
+        'Task ID': '',
+        'One-Off ID': '',
+        Task: item.title,
+        Details: item.details,
+        Priority: '',
+        Minutes: 0,
+        Source: 'project',
+        Status: 'open',
+        'Done At': '',
+        'Done By': '',
+        Note: '',
+        'Rolled From': '',
+        'Project ID': item.id,
+      },
+    ]);
+    log_(person.name, 'project taken', item.title);
+  }
+  return { today: todayView_(person, info), projects: projectsView_(person, info) };
+}
+
+/** Gives back a project taken today and not checked off, so anyone can take it. */
+function apiProjectBack_(req) {
+  var person = requireStaff_(req.name);
+  var info = nowInfo_();
+  var id = text_(req.id);
+  var rows = scheduleRows_().filter(function (row) {
+    return row.projectId === id && row.name === person.name && row.date === info.date;
+  });
+  var open = rows.filter(function (row) {
+    return row.status === 'open';
+  });
+  if (!open.length && rows.some(function (row) {
+    return row.status === 'done';
+  })) fail_('You already checked that one off. Uncheck it on Today first.');
+  if (open.length) {
+    deleteRows_(
+      TABS_.SCHEDULE,
+      open.map(function (row) {
+        return row._row;
+      })
+    );
+    log_(person.name, 'project put back', open[0].title);
+  }
+  return { today: todayView_(person, info), projects: projectsView_(person, info) };
+}
+
+/** Every project for the managers: open ones in order, then the most recent done ones. */
+function apiMgrProjects_() {
+  var info = nowInfo_();
+  var days = projectDays_(info);
+  var all = projects_();
+  var view = function (item) {
+    var row = days.today[item.id];
+    return {
+      id: item.id,
+      title: item.title,
+      details: item.details,
+      who: item.who,
+      status: item.status,
+      takenBy: row ? row.name : '',
+      lastWorked: lastWorkedView_(days.last[item.id]),
+      doneBy: item.status === 'done' ? item.doneBy : '',
+      doneAt: item.status === 'done' ? stampLabel_(item.doneAt) : '',
+    };
+  };
+  return {
+    open: all
+      .filter(function (item) {
+        return item.status === 'open';
+      })
+      .map(view),
+    done: all
+      .filter(function (item) {
+        return item.status === 'done';
+      })
+      .sort(function (a, b) {
+        return (b.doneAt ? b.doneAt.getTime() : 0) - (a.doneAt ? a.doneAt.getTime() : 0);
+      })
+      .slice(0, 30)
+      .map(view),
+    staffNames: activeStaff_().map(function (person) {
+      return person.name;
+    }),
+  };
+}
+
+function cleanProject_(source) {
+  var title = cleanText_(source.title, MAX_TITLE_);
+  if (!title) fail_('Please say what the project is.');
+  return {
+    title: title,
+    details: cleanText_(source.details, MAX_TEXT_),
+    who: parseList_(source.who).map(function (name) {
+      return requireStaff_(name).name;
+    }),
+  };
+}
+
+function nextProjectOrder_() {
+  return (
+    projects_().reduce(function (top, item) {
+      return Math.max(top, item.order);
+    }, 0) + 1
+  );
+}
+
+/** A new project goes at the bottom, the lowest priority, until a manager moves it up. */
+function apiMgrProjectAdd_(req) {
+  var fields = cleanProject_(req);
+  var by = managerName_(req.by);
+  var id = newId_('P-');
+  appendRows_(TABS_.PROJECTS, [
+    {
+      ID: id,
+      Order: nextProjectOrder_(),
+      Project: fields.title,
+      Details: fields.details,
+      Who: fields.who.join(', '),
+      Status: 'open',
+      Added: nowInfo_().now,
+      'Added By': by,
+      'Done By': '',
+      'Done At': '',
+    },
+  ]);
+  log_(by, 'project added', fields.title);
+  return Object.assign({ id: id }, apiMgrProjects_());
+}
+
+function apiMgrProjectEdit_(req) {
+  var item = requireProject_(req.id);
+  var merged = { title: item.title, details: item.details, who: item.who };
+  ['title', 'details', 'who'].forEach(function (field) {
+    if (req[field] !== undefined) merged[field] = req[field];
+  });
+  var fields = cleanProject_(merged);
+  updateRow_(TABS_.PROJECTS, item._row, { Project: fields.title, Details: fields.details, Who: fields.who.join(', ') });
+  scheduleRows_().forEach(function (row) {
+    if (row.projectId === item.id && row.status === 'open') updateRow_(TABS_.SCHEDULE, row._row, { Task: fields.title, Details: fields.details });
+  });
+  log_(managerName_(req.by), 'project edited', fields.title);
+  return apiMgrProjects_();
+}
+
+/** The open projects in the order given, top priority first. Any the page didn't list keep their order after those. */
+function apiMgrProjectOrder_(req) {
+  var open = projects_().filter(function (item) {
+    return item.status === 'open';
+  });
+  var byId = Object.create(null);
+  open.forEach(function (item) {
+    byId[item.id] = item;
+  });
+  var ordered = [];
+  parseList_(req.ids).forEach(function (id) {
+    var item = byId[id];
+    if (item && ordered.indexOf(item) < 0) ordered.push(item);
+  });
+  open.forEach(function (item) {
+    if (ordered.indexOf(item) < 0) ordered.push(item);
+  });
+  var changed = 0;
+  ordered.forEach(function (item, index) {
+    if (item.order === index + 1) return;
+    updateRow_(TABS_.PROJECTS, item._row, { Order: index + 1 });
+    changed++;
+  });
+  if (changed) {
+    log_(
+      managerName_(req.by),
+      'projects reordered',
+      ordered
+        .slice(0, 3)
+        .map(function (item, index) {
+          return index + 1 + '. ' + item.title;
+        })
+        .join('; ')
+    );
+  }
+  return apiMgrProjects_();
+}
+
+/** Takes a project off the list. Anyone who has it today loses it from their list too. */
+function apiMgrProjectRemove_(req) {
+  var item = requireProject_(req.id);
+  updateRow_(TABS_.PROJECTS, item._row, { Status: 'removed' });
+  var open = scheduleRows_().filter(function (row) {
+    return row.projectId === item.id && row.status === 'open';
+  });
+  deleteRows_(
+    TABS_.SCHEDULE,
+    open.map(function (row) {
+      return row._row;
+    })
+  );
+  log_(managerName_(req.by), 'project removed', item.title);
+  return apiMgrProjects_();
+}
+
+/** A done project goes back on the list, at the bottom. The day it was checked off stays done. */
+function apiMgrProjectReopen_(req) {
+  var item = requireProject_(req.id);
+  if (item.status === 'done') {
+    updateRow_(TABS_.PROJECTS, item._row, { Status: 'open', 'Done By': '', 'Done At': '', Order: nextProjectOrder_() });
+    log_(managerName_(req.by), 'project reopened', item.title);
+  }
+  return apiMgrProjects_();
+}
+
+/** Adds any tab or column this version of the site needs and the sheet doesn't have yet. Nothing existing changes. */
+function apiAdminEnsureTabs_() {
+  var book = book_();
+  var added = [];
+  Object.keys(HEADERS_).forEach(function (tab) {
+    if (book.getSheetByName(tab)) return;
+    ensureTab_(book, tab);
+    added.push(tab);
+  });
+  PropertiesService.getScriptProperties().setProperty(PROP_PROJECTS_, '1');
+  // Start this run's reads over, so the batch asks for the new tab and sees the headers just written.
+  SpreadsheetApp.flush();
+  resetRequestCache_();
+  req_().noBatch = false;
+  Object.keys(HEADERS_).forEach(function (tab) {
+    if (added.indexOf(tab) >= 0) return;
+    var missing = HEADERS_[tab].filter(function (header) {
+      return headersOf_(tab).indexOf(header) < 0;
+    });
+    if (!missing.length) return;
+    ensureColumns_(tab, missing);
+    added.push(tab + ': ' + missing.join(', '));
+  });
+  if (added.length) log_('setup', 'tabs added', added.join('; '));
+  return { added: added };
+}
+
 /* ----------------------------------------------------------- repeating tasks ---- */
 
 /** The first week, from this one on, that a task runs in, or '' if it doesn't within a year. */
@@ -2211,6 +2546,10 @@ function entryOverlaps_(entry) {
 /** Logged far past what was scheduled that day, which is what a forgotten clock-out looks like. Once a manager has edited it, it's settled. */
 function entryRunsLong_(entry) {
   if (!entry.outAt || entry.flag === 'edited') return false;
+  var project = scheduleRowsAll_().some(function (row) {
+    return row.projectId && row.name === entry.name && row.date === entry.date && row.status !== 'removed';
+  });
+  if (project) return false;
   var scheduled = 0;
   scheduleRows_().forEach(function (row) {
     if (row.name === entry.name && row.date === entry.date) scheduled += row.minutes;
@@ -2233,8 +2572,8 @@ function managerEntryView_(entry) {
  */
 function hoursMonthTasks_(month, today) {
   var rows = sortRows_(
-    scheduleRows_().filter(function (row) {
-      return row.name && monthOf_(row.date) === month && row.date <= today;
+    scheduleRowsAll_().filter(function (row) {
+      return row.name && row.status !== 'removed' && monthOf_(row.date) === month && row.date <= today;
     })
   );
   var order = Object.create(null);
@@ -2255,7 +2594,7 @@ function hoursMonthTasks_(month, today) {
 
 /** A task under a day on Manage > Hours. A check-off on a later day (a manager's Mark done, or past midnight) says which day. */
 function hoursTaskView_(row) {
-  var status = row.status === 'done' || row.status === 'missed' ? row.status : 'open';
+  var status = row.status === 'done' || row.status === 'missed' || row.status === 'returned' ? row.status : 'open';
   var doneAt = '';
   if (status === 'done' && row.doneAt) doneAt = dateString_(row.doneAt) === row.date ? timeLabel_(row.doneAt) : stampLabel_(row.doneAt);
   return {
@@ -2268,6 +2607,7 @@ function hoursTaskView_(row) {
     minutes: row.minutes,
     covering: row.source === 'cover',
     rolled: !!row.rolledFrom,
+    project: !!row.projectId,
     note: row.note,
   };
 }

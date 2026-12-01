@@ -135,12 +135,17 @@ svg{display:block;flex:none}
 }
 .tab[aria-current=page]{color:var(--koda);font-weight:600}
 .tab[aria-current=page] .i{stroke-width:2.1}
-.tab .tiny{display:none}
+.tab .tiny,.tab .short{display:none}
 .side{display:none}
 
 @media (max-width:359.98px){
   .tabbar-5 .tab .swap{display:none}
   .tabbar-5 .tab .tiny{display:inline}
+}
+/* A manager has six tabs, so phones get the short labels. */
+@media (max-width:419.98px){
+  .tabbar-6 .tab .swap,.tabbar-6 .tab .swap6{display:none}
+  .tabbar-6 .tab .tiny,.tabbar-6 .tab .short{display:inline}
 }
 
 /* A tablet gets one comfortable column too, except for the managers' wide tables. */
@@ -634,6 +639,33 @@ select.input{
 .pick[aria-pressed=true]{background:var(--tint);border-color:var(--koda);color:var(--koda);font-weight:600}
 .pick:disabled{color:#A0ABB7;background:var(--soft);border-color:var(--line)}
 .oo-list-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px}
+/* ----- projects ----- */
+.pj-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pj-head .btn{width:auto;flex:none}
+.pj-intro{margin:6px 0 16px;font-size:15px;line-height:1.45;color:var(--muted)}
+.pj-list{list-style:none;margin:0;padding:0}
+.pj-row{display:flex;align-items:flex-start;gap:12px;padding:14px 16px}
+.pj-row+.pj-row{border-top:1px solid var(--line)}
+.pj-num{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--tint);color:var(--koda);font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.pj-body{flex:1;min-width:0}
+.pj-title{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;font-size:17px;line-height:1.3;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.pj-details{margin-top:2px;font-size:15px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
+.pj-status{margin-top:6px;font-size:14px;line-height:1.4;color:var(--muted)}
+.pj-status.is-mine{color:var(--koda);font-weight:600}
+.pj-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.pj-btns .btn{width:auto;min-height:44px;padding:6px 14px;font-size:14px;border-radius:10px}
+.pj-btns .btn-line{border-color:var(--line);color:var(--koda)}
+.pj-btns .btn:disabled{opacity:.35}
+.pj-order{flex:none;display:flex;flex-direction:column;gap:8px}
+.pj-order .pj-arrow{display:grid;place-items:center;width:44px;min-height:44px;padding:0;border-radius:10px;border-color:var(--line);color:var(--koda)}
+.pj-order .pj-arrow:disabled{opacity:.35}
+.pj-arrow .i{width:18px;height:18px}
+.pj-up .i{transform:rotate(-90deg)}
+.pj-down .i{transform:rotate(90deg)}
+.pj-done-toggle{display:block;margin-top:16px}
+.pj-done{margin-top:10px}
+.pj-done .pj-title{color:var(--muted)}
+.dock .btn-delete{margin-top:8px;color:var(--danger)}
 .tk-seg{margin-bottom:16px}
 @media (min-width:900px){.tk-seg{max-width:420px}}
 .picks-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
@@ -1022,6 +1054,7 @@ const I = {
   schedule: icon('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/>'),
   availability: icon('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>'),
   hours: icon('<circle cx="12" cy="12" r="8.75"/><path d="M12 7v5.25l3.25 2"/>'),
+  projects: icon('<rect x="3.5" y="8" width="17" height="11.5" rx="2"/><path d="M9 8V6a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 6v2"/><path d="M3.5 13h17M10.5 13v2M13.5 13v2"/>'),
   manage: icon('<path d="M4 7h9M18 7h2M4 12h2M11 12h9M4 17h7M16 17h4"/><circle cx="15.5" cy="7" r="2.25"/><circle cx="8.5" cy="12" r="2.25"/><circle cx="13.5" cy="17" r="2.25"/>'),
   chevron: icon('<path d="M9.5 6l6 6-6 6"/>'),
   plus: icon('<path d="M12 5.5v13M5.5 12h13"/>'),
@@ -1094,7 +1127,8 @@ const OFFLINE_MESSAGE = "Couldn't reach the server. Check your connection and tr
 
 const TABS = [
   { id: 'today', label: 'Today', icon: I.today },
-  { id: 'schedule', label: 'Schedule', icon: I.schedule },
+  { id: 'projects', label: 'Projects', short: 'Proj.', icon: I.projects },
+  { id: 'schedule', label: 'Schedule', short: 'Sched.', icon: I.schedule },
   { id: 'availability', label: 'Availability', tiny: 'Avail.', icon: I.availability },
   { id: 'hours', label: 'Hours', icon: I.hours },
 ];
@@ -1128,6 +1162,10 @@ const S = {
   avail: { week: null, chosen: false, data: {}, forms: {}, success: null, loading: {}, error: '' },
   mgr: {
     sub: ['overview', 'week', 'oneoffs', 'hours'].indexOf(place.get('mgrSub')) >= 0 ? place.get('mgrSub') : 'overview',
+    projects: null,      // every project, for the managers' tools on the Projects tab
+    projectsErr: '',
+    pjDoneOpen: false,
+    pjOrder: { sending: false, again: false },
     taskMode: place.get('mgrTaskMode') === 'repeat' ? 'repeat' : 'oneoff', // Tasks: one-offs, or the tasks that repeat every week or two
     recurring: null,
     recurringErr: '',
@@ -1273,6 +1311,11 @@ function writeLanded(item, reply) {
     if (line) Object.assign(line, reply.clock.entry);
   }
   if (reply.clock) S.boot.clock = reply.clock;
+  if ((item.action === 'projectTake' || item.action === 'projectBack') && reply.today) {
+    S.boot.today = reply.today;
+    if (reply.projects) S.boot.projects = reply.projects;
+  }
+  if (iAmManager() && S.code && (item.action === 'projectTake' || item.action === 'projectBack' || (item.action === 'taskToggle' && /^project\|/.test(item.body.id)))) loadMgrProjects(true);
   if (item.action === 'taskToggle') eachTask(S.boot, item.body.id, (task) => { task.doneAt = reply.doneAt || ''; });
   if (item.action === 'timeOffRemove' && reply.restored && reply.restored.length) showToast('Your ' + plural(reply.restored.length, 'task') + (reply.restored.length === 1 ? ' is' : ' are') + ' back on your list.');
   store.set('boot.' + S.boot.me.name, { data: S.boot, at: S.bootAt });
@@ -1311,6 +1354,33 @@ function applyWrite(view, item) {
     case 'taskNote':
       eachTask(view, body.id, (task) => { task.note = body.note; });
       break;
+    case 'projectTake': {
+      const item = (view.projects || []).find((one) => one.id === body.id);
+      if (!item || item.mine || (item.takenBy && item.takenBy !== view.me.name)) break;
+      item.mine = true;
+      item.takenBy = view.me.name;
+      const task = { id: 'project|' + body.id + '|' + view.now.date + '|' + view.me.name, title: item.title, details: item.details, priority: '', top: false, done: false, doneAt: '', note: '', date: view.now.date, kind: 'project', rolled: false, projectId: body.id };
+      if (!view.today.tasks.some((other) => other.projectId === body.id && !other.done)) view.today.tasks.push(task);
+      ['thisWeek', 'nextWeek'].forEach((week) => {
+        view.week[week].days.forEach((day) => {
+          if (day.date === task.date && !day.tasks.some((other) => other.projectId === body.id && !other.done)) day.tasks.push(Object.assign({}, task));
+        });
+      });
+      break;
+    }
+    case 'projectBack': {
+      const item = (view.projects || []).find((one) => one.id === body.id);
+      if (item && item.mine) {
+        item.mine = false;
+        item.takenBy = '';
+      }
+      const keep = (task) => !(task.projectId === body.id && !task.done);
+      view.today.tasks = view.today.tasks.filter(keep);
+      ['thisWeek', 'nextWeek'].forEach((week) => {
+        view.week[week].days.forEach((day) => { day.tasks = day.tasks.filter(keep); });
+      });
+      break;
+    }
     case 'taskClaim': {
       const index = view.today.openTasks.findIndex((task) => task.id === body.id);
       if (index < 0) break;
@@ -1513,6 +1583,7 @@ function afterBoot() {
 function loadTab() {
   if (S.tab === 'availability') loadAvailabilityTab();
   if (S.tab === 'manage') loadManage();
+  if (S.tab === 'projects' && iAmManager() && S.code) loadMgrProjects();
 }
 
 function refreshAll() {
@@ -1658,7 +1729,7 @@ function wrongCode(reply) {
 function forgetCode() {
   S.code = '';
   store.del('code');
-  store.keys().filter((key) => /^(board|mhours)\./.test(key) || key === 'overview' || key === 'recurring').forEach((key) => store.del(key));
+  store.keys().filter((key) => /^(board|mhours)\./.test(key) || key === 'overview' || key === 'recurring' || key === 'projects').forEach((key) => store.del(key));
   S.mgr.overview = null;
   S.mgr.boards = {};
   S.mgr.hours = {};
@@ -1751,6 +1822,72 @@ function loadMgrHours(month, fresh) {
     }
     render();
   });
+}
+/* Every project, for the managers' tools on the Projects tab. */
+function loadMgrProjects(fresh) {
+  if (!S.code) return Promise.resolve();
+  if (!S.mgr.projects) {
+    const cached = store.get('projects');
+    if (cached) {
+      S.mgr.projects = cached;
+      render();
+    }
+  }
+  return readOnce('projects', fresh, async () => {
+    if (!S.code) return;
+    try {
+      const reply = await apiWrite('mgrProjects', { code: S.code });
+      if (wrongCode(reply)) {
+        S.errors.code = reply.error;
+      } else if (reply.ok === false) {
+        S.mgr.projectsErr = reply.error;
+      } else if (!S.mgr.pjOrder.sending) { // a new order still on its way wins over what this read saw
+        setMgrProjects(reply);
+      }
+    } catch (err) {
+      if (!S.mgr.projects) S.mgr.projectsErr = OFFLINE_MESSAGE;
+    }
+    render();
+  });
+}
+function setMgrProjects(reply) {
+  S.mgr.projects = { open: reply.open, done: reply.done, staffNames: reply.staffNames };
+  S.mgr.projectsErr = '';
+  store.set('projects', S.mgr.projects);
+}
+/* Saves the order on screen. Taps while one is on its way just send the latest order once it lands. */
+function sendProjectOrder() {
+  const order = S.mgr.pjOrder;
+  if (order.sending) {
+    order.again = true;
+    return;
+  }
+  order.sending = true;
+  (async () => {
+    try {
+      do {
+        order.again = false;
+        const ids = S.mgr.projects.open.map((item) => item.id);
+        const reply = await apiWrite('mgrProjectOrder', { code: S.code, ids, by: S.me });
+        if (reply.ok === false) {
+          showToast(reply.error);
+          order.again = false;
+          order.sending = false;
+          loadMgrProjects(true);
+          return;
+        }
+        if (!order.again) setMgrProjects(reply);
+      } while (order.again);
+    } catch (err) {
+      showToast("Couldn't save the new order. Check your connection and try again.");
+      order.sending = false;
+      loadMgrProjects(true);
+      return;
+    }
+    order.sending = false;
+    render();
+    syncSoon();
+  })();
 }
 /* Every task on the Tasks tab of the sheet, for Manage > Tasks > Repeating. */
 function loadRecurring(fresh) {
@@ -1954,8 +2091,111 @@ function viewShell(content) {
       </div>
       <nav class="tabbar tabbar-${tabs.length}" aria-label="Main">
         ${tabs.map((tab) => html`
-          <button type="button" class="tab" data-act="tab" data-tab="${tab.id}" ${current(tab)}>${tab.icon}<span class="${tab.tiny ? 'swap' : ''}">${tab.label}</span>${tab.tiny ? html`<span class="tiny">${tab.tiny}</span>` : ''}</button>`)}
+          <button type="button" class="tab" data-act="tab" data-tab="${tab.id}" ${current(tab)}>${tab.icon}<span class="${tab.tiny ? 'swap' : tab.short ? 'swap6' : ''}">${tab.label}</span>${tab.tiny ? html`<span class="tiny">${tab.tiny}</span>` : ''}${tab.short ? html`<span class="short">${tab.short}</span>` : ''}</button>`)}
       </nav>
+    </div>`;
+}
+
+/* ---- projects ---- */
+
+function viewProjects() {
+  const view = S.view;
+  if (!view) return viewLoading();
+  const manager = !!(view.me.manager && S.code);
+  const own = new Map((view.projects || []).map((item) => [item.id, item]));
+  const doneToday = new Set(view.today.tasks.filter((task) => task.kind === 'project' && task.done).map((task) => task.projectId));
+  let list = null;
+  if (manager && S.mgr.projects) {
+    list = S.mgr.projects.open
+      .filter((item) => !doneToday.has(item.id))
+      .map((item) => {
+        const mine = own.get(item.id);
+        return Object.assign({}, item, { canTake: !!mine, mine: !!(mine && mine.mine), takenBy: mine ? mine.takenBy : item.takenBy });
+      });
+  } else if (!manager) {
+    list = (view.projects || []).filter((item) => !doneToday.has(item.id)).map((item) => Object.assign({ canTake: true }, item));
+  }
+  return html`
+    <div class="pj-head">
+      <h1 class="title">Projects</h1>
+      ${manager ? html`<button type="button" class="btn btn-primary btn-sm" data-act="pj-add">Add a project</button>` : ''}
+    </div>
+    <p class="pj-intro">${manager
+      ? 'The top of the list is the highest priority. Use the arrows to move a project up or down.'
+      : "Take one and it goes on your list for today. They're in priority order, top first. Not finished? It comes back here overnight for anyone to take."}</p>
+    ${list === null
+      ? S.mgr.projectsErr
+        ? html`<div class="card empty"><p class="strong">${S.mgr.projectsErr}</p><button type="button" class="btn btn-line" style="margin-top:14px" data-act="pj-retry">Try again</button></div>`
+        : html`<div class="skel skel-card"></div>`
+      : list.length
+        ? html`<ol class="card pj-list" aria-label="Open projects">${list.map((item, index) => viewProjectRow(item, index, list.length, manager))}</ol>`
+        : html`<div class="card empty"><p class="muted">No open projects right now.</p></div>`}
+    ${manager ? viewDoneProjects() : ''}`;
+}
+function viewProjectRow(item, index, count, manager) {
+  const everyone = S.mgr.projects ? S.mgr.projects.staffNames : [];
+  let status = '';
+  if (item.mine) status = 'On your list today';
+  else if (item.takenBy) status = firstName(item.takenBy) + ' has it today';
+  else if (item.lastWorked) status = 'Last worked on by ' + firstName(item.lastWorked.name) + ', ' + item.lastWorked.label;
+  const forWho = manager && item.who && item.who.length ? 'For ' + item.who.map((name) => firstNameOrFull(name, everyone)).join(' or ') : item.forYou ? 'For you' : '';
+  const buttons = [];
+  if (item.canTake && item.mine) buttons.push(html`<button type="button" class="btn btn-line" data-act="pj-back" data-id="${item.id}" aria-label="Put ${item.title} back">Put it back</button>`);
+  if (item.canTake && !item.mine && !item.takenBy) buttons.push(html`<button type="button" class="btn btn-primary" data-act="pj-take" data-id="${item.id}" aria-label="Take ${item.title} today">Take it today</button>`);
+  if (manager) buttons.push(html`<button type="button" class="btn btn-line" data-act="pj-edit" data-id="${item.id}" aria-label="Edit ${item.title}">Edit</button>`);
+  return html`
+    <li class="pj-row" data-key="pj:${item.id}">
+      <span class="pj-num" aria-hidden="true">${index + 1}</span>
+      <div class="pj-body">
+        <div class="pj-title">${item.title}${forWho ? html`<span class="chip chip-quiet">${forWho}</span>` : ''}</div>
+        ${item.details ? html`<div class="pj-details">${item.details}</div>` : ''}
+        ${status ? html`<div class="pj-status${item.mine ? ' is-mine' : ''}">${status}</div>` : ''}
+        ${buttons.length ? html`<div class="pj-btns">${buttons}</div>` : ''}
+      </div>
+      ${manager
+        ? html`
+          <div class="pj-order">
+            <button type="button" class="btn btn-line pj-arrow pj-up" data-act="pj-move" data-dir="up" data-id="${item.id}" aria-label="Move ${item.title} up" ${index === 0 ? new Safe('disabled') : ''}>${I.chevron}</button>
+            <button type="button" class="btn btn-line pj-arrow pj-down" data-act="pj-move" data-dir="down" data-id="${item.id}" aria-label="Move ${item.title} down" ${index === count - 1 ? new Safe('disabled') : ''}>${I.chevron}</button>
+          </div>`
+        : ''}
+    </li>`;
+}
+function viewDoneProjects() {
+  const data = S.mgr.projects;
+  if (!data || !data.done.length) return '';
+  return html`
+    <button type="button" class="link pj-done-toggle" aria-expanded="${S.mgr.pjDoneOpen ? 'true' : 'false'}" data-act="pj-done">${S.mgr.pjDoneOpen ? 'Hide' : 'Show'} done projects (${data.done.length})</button>
+    ${S.mgr.pjDoneOpen
+      ? html`
+        <ul class="card pj-list pj-done" aria-label="Done projects">
+          ${data.done.map((item) => html`
+            <li class="pj-row" data-key="pjd:${item.id}">
+              <div class="pj-body">
+                <div class="pj-title">${item.title}</div>
+                <div class="pj-status">Done${item.doneBy ? ' by ' + firstName(item.doneBy) : ''}${item.doneAt ? ', ' + item.doneAt : ''}</div>
+                <div class="pj-btns"><button type="button" class="btn btn-line" data-act="pj-reopen" data-id="${item.id}" aria-label="Put ${item.title} back on the list">Put back on the list</button></div>
+              </div>
+            </li>`)}
+        </ul>`
+      : ''}`;
+}
+function viewProjectFields(state, everyone) {
+  const who = state.who || [];
+  const pick = (value, label, on) => html`<button type="button" class="pick" aria-pressed="${on ? 'true' : 'false'}" data-act="pj-pick" data-value="${value}">${label}</button>`;
+  return html`
+    <label class="field">
+      <span class="label">What's the project?</span>
+      <input class="input" type="text" maxlength="120" enterkeyhint="go" id="project-title" data-form="project" data-field="title" value="${state.title || ''}" placeholder="Hang the clock and speaker">
+    </label>
+    ${fieldError('projectTitle')}
+    <label class="field">
+      <span class="label">Details <span class="opt">(optional)</span></span>
+      <textarea class="input" rows="3" maxlength="500" data-form="project" data-field="details">${state.details || ''}</textarea>
+    </label>
+    <div class="group" role="group" aria-label="Who can take it">
+      <div class="label">Who can take it?</div>
+      <div class="picks">${pick('', 'Anyone', !who.length)}${everyone.map((name) => pick(name, firstNameOrFull(name, everyone), who.indexOf(name) >= 0))}</div>
     </div>`;
 }
 
@@ -2057,7 +2297,7 @@ function viewTaskRow(task) {
   const notes = form('note');
   const draft = notes[task.id] !== undefined ? notes[task.id] : task.note || '';
   const noteMark = !task.note && !open;
-  const hasMeta = (task.top && !task.done) || (task.done && task.doneAt) || task.rolled || noteMark;
+  const hasMeta = (task.top && !task.done) || (task.done && task.doneAt) || task.rolled || noteMark || task.kind === 'project';
   return html`
     <li class="task${task.done ? ' done' : ''}" data-key="task:${task.id}">
       <button type="button" class="check" role="checkbox" aria-checked="${task.done ? 'true' : 'false'}" aria-label="${task.title}" data-act="toggle" data-id="${task.id}">
@@ -2070,6 +2310,7 @@ function viewTaskRow(task) {
           ? html`
             <span class="task-meta">
               ${task.top && !task.done ? html`<span class="chip">Top priority</span>` : ''}
+              ${task.kind === 'project' ? html`<span class="chip chip-quiet">Project</span>` : ''}
               ${task.done && task.doneAt ? html`<span>Done ${task.doneAt}</span>` : ''}
               ${task.rolled ? html`<span>Carried over</span>` : ''}
               ${noteMark ? html`<span class="task-note-mark">${I.note}</span>` : ''}
@@ -2799,7 +3040,7 @@ function firstNameOrFull(name, everyone) {
 }
 function viewMgrTask(task, day, board, view) {
   const status = task.done ? 'done' : task.status === 'missed' ? 'missed' : 'open';
-  const canMove = !task.done && assignableDays(board, view).length > 0;
+  const canMove = !task.done && task.kind !== 'project' && assignableDays(board, view).length > 0;
   return html`
     <li class="mtask${task.done ? ' done' : ''}" data-key="mt:${task.id}">
       <span class="mstat${status === 'done' ? ' is-done' : status === 'missed' ? ' is-missed' : ''}" role="img" aria-label="${status === 'done' ? 'Done' : status === 'missed' ? 'Missed' : 'Not done yet'}">${I.check}</span>
@@ -2813,6 +3054,7 @@ function viewMgrTask(task, day, board, view) {
           ${task.source === 'manual' ? html`<span>Placed by hand</span>` : ''}
           ${task.source === 'late' ? html`<span>Late pickup</span>` : ''}
           ${task.rolled ? html`<span>Carried over</span>` : ''}
+          ${task.kind === 'project' ? html`<span>Project</span>` : ''}
         </div>
         ${task.note ? html`<div class="mtask-note">${I.note}<span>${task.note}</span></div>` : ''}
       </div>
@@ -3598,7 +3840,7 @@ function hoursDays(person) {
 }
 function viewHoursTask(task, date) {
   const today = S.view && S.view.now.date === date;
-  const state = task.status === 'done' ? 'Done ' + task.doneAt : task.status === 'missed' ? 'Missed' : today ? 'Not done yet' : 'Not checked off';
+  const state = task.status === 'done' ? 'Done ' + task.doneAt : task.status === 'missed' ? 'Missed' : task.status === 'returned' ? 'Not finished, back on Projects' : today ? 'Not done yet' : 'Not checked off';
   return html`
     <li class="mtask${task.status === 'done' ? ' done' : ''}" data-key="ht:${task.id}">
       <span class="mstat${task.status === 'done' ? ' is-done' : task.status === 'missed' ? ' is-missed' : ''}" role="img" aria-label="${task.status === 'done' ? 'Done' : task.status === 'missed' ? 'Missed' : 'Not done'}">${I.check}</span>
@@ -3609,6 +3851,7 @@ function viewHoursTask(task, date) {
           ${task.minutes ? html`<span>About ${minutesText(task.minutes)}</span>` : ''}
           ${task.covering ? html`<span>Covering</span>` : ''}
           ${task.rolled ? html`<span>Carried over</span>` : ''}
+          ${task.project ? html`<span>Project</span>` : ''}
         </div>
         ${task.note ? html`<div class="mtask-note">${I.note}<span>${task.note}</span></div>` : ''}
       </div>
@@ -3733,6 +3976,19 @@ const SHEETS = {
         </div>
       </form>`);
   },
+  project(data) {
+    const state = form('project');
+    const everyone = S.mgr.projects ? S.mgr.projects.staffNames : [];
+    return sheetFrame(data.id ? 'Edit project' : 'Add a project', html`
+      <form data-submit="project" data-id="${data.id || ''}" novalidate>
+        ${viewProjectFields(state, everyone)}
+        <div class="dock">
+          ${fieldError('project')}
+          <button type="submit" class="btn btn-primary" ${isBusy('project') ? new Safe('disabled') : ''}>${isBusy('project') ? 'Saving...' : data.id ? 'Save' : 'Add project'}</button>
+          ${data.id ? html`<button type="button" class="btn btn-line btn-delete" data-act="pj-remove" data-id="${data.id}">Remove this project</button>` : ''}
+        </div>
+      </form>`);
+  },
   editRepeat(data) {
     const state = form('repeatEdit');
     return sheetFrame('Edit repeating task', html`
@@ -3789,6 +4045,7 @@ function render() {
     if (S.tab === 'schedule') body = viewSchedule();
     else if (S.tab === 'availability') body = viewAvailability();
     else if (S.tab === 'hours') body = viewHours();
+    else if (S.tab === 'projects') body = viewProjects();
     else if (S.tab === 'manage') body = viewManage();
     else body = viewToday();
     content = viewShell(body);
@@ -3855,7 +4112,7 @@ function dropSheetHistory() {
 function closeSheet() {
   dropSheetHistory();
   S.sheet = null;
-  S.errors.addHours = S.errors.fix = S.errors.move = S.errors.entry = S.errors.oneoffEdit = S.errors.repeatEdit = S.errors.repeatEditTitle = S.errors.confirm = '';
+  S.errors.addHours = S.errors.fix = S.errors.move = S.errors.entry = S.errors.oneoffEdit = S.errors.repeatEdit = S.errors.repeatEditTitle = S.errors.project = S.errors.projectTitle = S.errors.confirm = '';
   render();
   if (sheetOpener && document.contains(sheetOpener)) sheetOpener.focus({ preventScroll: true });
   sheetOpener = null;
@@ -4091,6 +4348,14 @@ const CONFIRMED = {
     if (reply.ok === false) return reply;
     showToast(reply.unfilled ? 'Done. ' + plural(reply.unfilled, 'task') + ' still uncovered.' : 'Done. Everything is covered.');
     loadBoard(S.mgr.weekOf, true);
+    return reply;
+  },
+  async projectRemove(data) {
+    const reply = await apiWrite('mgrProjectRemove', { code: S.code, id: data.id, by: S.me });
+    if (reply.ok === false) return reply;
+    setMgrProjects(reply);
+    showToast('Removed.');
+    syncSoon();
     return reply;
   },
   async repeatStop(data) {
@@ -4444,6 +4709,11 @@ const A = {
     S.mgr.uncAll = !S.mgr.uncAll;
     render();
   },
+  'pj-retry'() {
+    S.mgr.projectsErr = '';
+    render();
+    loadMgrProjects(true);
+  },
   'mgr-retry'() {
     S.mgr.overviewErr = '';
     S.mgr.boardErr = '';
@@ -4477,6 +4747,79 @@ const A = {
   'mgr-group'(el) {
     const key = el.dataset.key2;
     S.mgr.open[key] = !groupOpen(key);
+    render();
+  },
+  'pj-take'(el) {
+    if (tooSoon('pjTake:' + el.dataset.id, 800)) return;
+    Q.add('projectTake', { name: S.me, id: el.dataset.id });
+    showToast("It's on your list for today.", 2500);
+  },
+  'pj-back'(el) {
+    if (tooSoon('pjBack:' + el.dataset.id, 800)) return;
+    Q.add('projectBack', { name: S.me, id: el.dataset.id });
+    showToast("Put back. It's on the list for anyone.", 2500);
+  },
+  'pj-move'(el) {
+    const data = S.mgr.projects;
+    if (!data) return;
+    const list = data.open;
+    const from = list.findIndex((item) => item.id === el.dataset.id);
+    const to = el.dataset.dir === 'up' ? from - 1 : from + 1;
+    if (from < 0 || to < 0 || to >= list.length) return;
+    const moved = list.splice(from, 1)[0];
+    list.splice(to, 0, moved);
+    render();
+    // Keep the finger on the same arrow as the row moves.
+    const again = $('[data-act=pj-move][data-dir="' + el.dataset.dir + '"][data-id="' + el.dataset.id + '"]');
+    if (again && !again.disabled) again.focus({ preventScroll: true });
+    sendProjectOrder();
+  },
+  'pj-add'() {
+    S.forms.project = { title: '', details: '', who: [] };
+    S.errors.project = '';
+    S.errors.projectTitle = '';
+    openSheet('project', { id: '' });
+  },
+  'pj-edit'(el) {
+    const item = S.mgr.projects && S.mgr.projects.open.find((one) => one.id === el.dataset.id);
+    if (!item) return;
+    S.forms.project = { title: item.title, details: item.details, who: item.who.slice() };
+    S.errors.project = '';
+    S.errors.projectTitle = '';
+    openSheet('project', { id: item.id });
+  },
+  'pj-remove'(el) {
+    const item = S.mgr.projects && S.mgr.projects.open.find((one) => one.id === el.dataset.id);
+    S.errors.confirm = '';
+    openSheet('confirm', { title: 'Remove this project?', body: (item ? item.title + '. ' : '') + "It comes off the list, and off anyone's list today.", yes: 'Remove', run: 'projectRemove', id: el.dataset.id });
+  },
+  async 'pj-reopen'(el) {
+    const key = 'pjReopen:' + el.dataset.id;
+    if (isBusy(key)) return;
+    S.busy[key] = true;
+    try {
+      const reply = await apiWrite('mgrProjectReopen', { code: S.code, id: el.dataset.id, by: S.me });
+      if (reply.ok === false) showToast(reply.error);
+      else {
+        setMgrProjects(reply);
+        showToast('Back on the list, at the bottom.');
+        syncSoon();
+      }
+    } catch (err) {
+      showToast(OFFLINE_MESSAGE);
+    }
+    S.busy[key] = false;
+    render();
+  },
+  'pj-done'() {
+    S.mgr.pjDoneOpen = !S.mgr.pjDoneOpen;
+    render();
+  },
+  'pj-pick'(el) {
+    const state = form('project');
+    const value = el.dataset.value;
+    const who = state.who || [];
+    state.who = !value ? [] : who.indexOf(value) >= 0 ? who.filter((one) => one !== value) : who.concat([value]);
     render();
   },
   'mgr-taskmode'(el) {
@@ -4967,6 +5310,38 @@ const SUBMITS = {
     S.busy.oneoffEdit = false;
     render();
   },
+  async project(el) {
+    const state = form('project');
+    if (!(state.title || '').trim()) {
+      S.errors.projectTitle = 'Please say what the project is.';
+      render();
+      const box = $('#project-title');
+      if (box) box.focus();
+      return;
+    }
+    S.busy.project = true;
+    S.errors.project = '';
+    S.errors.projectTitle = '';
+    render();
+    try {
+      const id = el.dataset.id;
+      const body = { code: S.code, title: state.title.trim(), details: (state.details || '').trim(), who: state.who || [], by: S.me };
+      const reply = id ? await apiWrite('mgrProjectEdit', Object.assign({ id }, body)) : await apiWrite('mgrProjectAdd', body);
+      if (reply.ok === false) {
+        S.errors.project = reply.error;
+      } else {
+        S.busy.project = false;
+        setMgrProjects(reply);
+        closeSheet();
+        showToast(id ? 'Saved.' : 'Added at the bottom. Use the arrows to move it up.');
+        syncSoon();
+      }
+    } catch (err) {
+      S.errors.project = OFFLINE_MESSAGE;
+    }
+    S.busy.project = false;
+    render();
+  },
   async repeat() {
     const state = repeatFormState();
     if (!(state.title || '').trim()) {
@@ -5299,7 +5674,7 @@ function start() {
   // Where this browser tab was only means something if it's still the same person.
   const samePerson = !linkName || linkName === S.me;
 
-  const known = ['today', 'schedule', 'availability', 'hours', 'manage'];
+  const known = ['today', 'projects', 'schedule', 'availability', 'hours', 'manage'];
   // An email can point at next week's schedule. That week is for the Schedule tab, not the availability one.
   const scheduleWeek = linkTab === 'schedule' && isMonday(linkWeek) ? linkWeek : '';
   if (scheduleWeek) S.schedLinkWeek = scheduleWeek;

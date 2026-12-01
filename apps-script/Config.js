@@ -23,6 +23,7 @@ var TABS_ = {
   SETTINGS: 'Settings',
   CLOSED: 'Closed Days',
   EXTRA: 'Extra Work',
+  PROJECTS: 'Projects',
 };
 
 /** Every tab but Monthly Hours, which is laid out by hand in Seed.js. A run's one batched read (readBatch_ in Util.js) asks for each of these. */
@@ -32,12 +33,13 @@ var HEADERS_ = {
   'One-Offs': ['ID', 'Added', 'Added By', 'Task', 'Details', 'Priority', 'Minutes', 'Week Of', 'Day', 'Who', 'Status', 'Done By', 'Done At'],
   Availability: ['Week Of', 'Name', 'Submitted At', 'Late', 'None', 'Hours Wanted', 'Slots', 'Readable', 'Notes'],
   'Time Off': ['ID', 'Name', 'From', 'To', 'Note', 'Added At', 'Status'],
-  Schedule: ['ID', 'Week Of', 'Date', 'Day', 'Name', 'Task ID', 'One-Off ID', 'Task', 'Details', 'Priority', 'Minutes', 'Source', 'Status', 'Done At', 'Done By', 'Note', 'Rolled From'],
+  Schedule: ['ID', 'Week Of', 'Date', 'Day', 'Name', 'Task ID', 'One-Off ID', 'Task', 'Details', 'Priority', 'Minutes', 'Source', 'Status', 'Done At', 'Done By', 'Note', 'Rolled From', 'Project ID'],
   Hours: ['ID', 'Date', 'Name', 'In', 'Out', 'Hours', 'Source', 'Flag', 'Note', 'Edited By', 'Edited At'],
   Log: ['Time', 'Who', 'Action', 'Details'],
   Settings: ['Key', 'Value', 'Notes'],
   'Closed Days': ['Date', 'Note'],
   'Extra Work': ['ID', 'Date', 'Name', 'Work', 'Added At'],
+  Projects: ['ID', 'Order', 'Project', 'Details', 'Who', 'Status', 'Added', 'Added By', 'Done By', 'Done At'],
 };
 
 var TEXT_FORMAT_ = '@'; // plain text, so Sheets leaves '2026-11-09' and '09:00' alone
@@ -57,12 +59,13 @@ var COLUMN_FORMATS_ = {
   'One-Offs': { ID: TEXT_FORMAT_, Added: STAMP_FORMAT_, Task: TEXT_FORMAT_, Details: TEXT_FORMAT_, Priority: TEXT_FORMAT_, 'Week Of': TEXT_FORMAT_, Day: TEXT_FORMAT_, Who: TEXT_FORMAT_, 'Done At': STAMP_FORMAT_ },
   Availability: { 'Week Of': TEXT_FORMAT_, 'Submitted At': STAMP_FORMAT_, Slots: TEXT_FORMAT_, Readable: TEXT_FORMAT_, Notes: TEXT_FORMAT_ },
   'Time Off': { ID: TEXT_FORMAT_, From: TEXT_FORMAT_, To: TEXT_FORMAT_, Note: TEXT_FORMAT_, 'Added At': STAMP_FORMAT_ },
-  Schedule: { ID: TEXT_FORMAT_, 'Week Of': TEXT_FORMAT_, Date: TEXT_FORMAT_, Day: TEXT_FORMAT_, 'Task ID': TEXT_FORMAT_, 'One-Off ID': TEXT_FORMAT_, Task: TEXT_FORMAT_, Details: TEXT_FORMAT_, Priority: TEXT_FORMAT_, 'Done At': STAMP_FORMAT_, Note: TEXT_FORMAT_, 'Rolled From': TEXT_FORMAT_ },
+  Schedule: { ID: TEXT_FORMAT_, 'Week Of': TEXT_FORMAT_, Date: TEXT_FORMAT_, Day: TEXT_FORMAT_, 'Task ID': TEXT_FORMAT_, 'One-Off ID': TEXT_FORMAT_, Task: TEXT_FORMAT_, Details: TEXT_FORMAT_, Priority: TEXT_FORMAT_, 'Done At': STAMP_FORMAT_, Note: TEXT_FORMAT_, 'Rolled From': TEXT_FORMAT_, 'Project ID': TEXT_FORMAT_ },
   Hours: { ID: TEXT_FORMAT_, Date: DATE_FORMAT_, In: STAMP_FORMAT_, Out: STAMP_FORMAT_, Hours: HOURS_FORMAT_, Note: TEXT_FORMAT_, 'Edited At': STAMP_FORMAT_ },
   Log: { Time: STAMP_FORMAT_, Action: TEXT_FORMAT_, Details: TEXT_FORMAT_ },
   Settings: { Value: TEXT_FORMAT_ },
   'Closed Days': { Date: TEXT_FORMAT_, Note: TEXT_FORMAT_ },
   'Extra Work': { ID: TEXT_FORMAT_, Date: TEXT_FORMAT_, Work: TEXT_FORMAT_, 'Added At': STAMP_FORMAT_ },
+  Projects: { ID: TEXT_FORMAT_, Project: TEXT_FORMAT_, Details: TEXT_FORMAT_, Who: TEXT_FORMAT_, Status: TEXT_FORMAT_, Added: STAMP_FORMAT_, 'Done At': STAMP_FORMAT_ },
 };
 
 /** Columns read back as 'YYYY-MM-DD', whatever Sheets turned them into. A number in one of these reads back as a date too. */
@@ -84,12 +87,13 @@ var COLUMN_WIDTHS_ = {
   'One-Offs': { ID: 110, Added: 150, 'Added By': 90, Task: 280, Details: 320, Priority: 70, Minutes: 70, 'Week Of': 90, Day: 60, Who: 140, Status: 70, 'Done By': 90, 'Done At': 150 },
   Availability: { 'Week Of': 90, Name: 110, 'Submitted At': 150, Late: 60, None: 60, 'Hours Wanted': 90, Slots: 240, Readable: 280, Notes: 280 },
   'Time Off': { ID: 110, Name: 110, From: 90, To: 90, Note: 260, 'Added At': 150, Status: 80 },
-  Schedule: { ID: 220, 'Week Of': 90, Date: 90, Day: 50, Name: 110, 'Task ID': 60, 'One-Off ID': 110, Task: 280, Details: 320, Priority: 70, Minutes: 60, Source: 70, Status: 70, 'Done At': 150, 'Done By': 90, Note: 240, 'Rolled From': 90 },
+  Schedule: { ID: 220, 'Week Of': 90, Date: 90, Day: 50, Name: 110, 'Task ID': 60, 'One-Off ID': 110, Task: 280, Details: 320, Priority: 70, Minutes: 60, Source: 70, Status: 70, 'Done At': 150, 'Done By': 90, Note: 240, 'Rolled From': 90, 'Project ID': 110 },
   Hours: { ID: 110, Date: 90, Name: 110, In: 150, Out: 150, Hours: 60, Source: 70, Flag: 70, Note: 260, 'Edited By': 90, 'Edited At': 150 },
   Log: { Time: 150, Who: 110, Action: 130, Details: 520 },
   Settings: { Key: 160, Value: 300, Notes: 480 },
   'Closed Days': { Date: 90, Note: 240 },
   'Extra Work': { ID: 110, Date: 90, Name: 110, Work: 480, 'Added At': 150 },
+  Projects: { ID: 110, Order: 60, Project: 320, Details: 380, Who: 140, Status: 70, Added: 150, 'Added By': 90, 'Done By': 90, 'Done At': 150 },
 };
 
 var SERIAL_ZERO_MS_ = -2209161600000; // 1899-12-30 as UTC, the day Sheets counts its dates from
@@ -142,6 +146,7 @@ var PROP_WEEK_PREFIX_ = 'RUN_WEEK_'; // RUN_WEEK_2026-11-09_DONE and its step ma
 var PROP_THURSDAY_PREFIX_ = 'RUN_THU_';
 var PROP_HOLD_WEEK_ = 'HOLD_WEEK'; // a Monday: that week has no deadline and doesn't build until a manager runs it
 var PROP_NIGHTLY_ = 'RUN_NIGHT'; // the date of the last nightly run
+var PROP_PROJECTS_ = 'PROJECTS_TAB'; // set once the sheet has a Projects tab: until then nothing reads it, so an older sheet keeps working
 var PROP_MONTHLY_ = 'RUN_MONTH'; // the month, as 2026-11, whose first-of-the-month email has gone out
 
 var SOURCE_TAB_ = 'employees and rankings';

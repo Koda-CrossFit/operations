@@ -1687,6 +1687,103 @@ const SCENES = {
   },
 
   /* A missed task that got done after all: a manager checks it off. */
+  async projects(page) {
+    // Staff take a project, see it on Today, put it back, take it again and check it off.
+    await page.viewport(390, 844, true);
+    await page.resetWorld();
+    await page.clearSite();
+    await page.goto('/?me=Ana&tab=projects');
+    await page.waitText('Take it today');
+    check(!(await page.hasText('List the old boxes for sale')), "one set aside for a manager doesn't show to staff");
+    check(!(await page.eval(`!!document.querySelector('[data-act=pj-move]')`)), 'staff have no arrows');
+    await page.shot('phone-projects');
+    await page.noSideScroll('projects');
+    const take = '[data-act=pj-take][aria-label="Take Organize the open gym shelving today"]';
+    await page.click(take);
+    await page.waitText('On your list today');
+    await page.click('.tab[data-tab=today]');
+    await page.waitText('Organize the open gym shelving');
+    check(await page.eval(`[...document.querySelectorAll('.task')].some((task) => task.innerText.includes('Organize the open gym shelving') && task.innerText.includes('Project'))`), 'it is on Today, marked Project');
+    await page.click('.tab[data-tab=projects]');
+    await page.click('[data-act=pj-back]');
+    await page.gone('On your list today');
+    await page.click('.tab[data-tab=today]');
+    await page.gone('Organize the open gym shelving');
+    await page.click('.tab[data-tab=projects]');
+    await sleep(900); // the same button ignores a second tap within 0.8 seconds, so a double tap can't take it twice
+    await page.click(take);
+    await page.waitText('On your list today');
+    await page.click('.tab[data-tab=today]');
+    await page.click('.check[aria-label="Organize the open gym shelving"]');
+    await sleep(1500);
+    await page.click('.tab[data-tab=projects]');
+    await page.gone('Organize the open gym shelving');
+    check(await page.hasText('Hang the HYROX signs'), 'the rest are still there');
+    const server = await api({ action: 'mgrProjects', code: CODE });
+    check(server.done.some((item) => item.title === 'Organize the open gym shelving' && item.doneBy === 'Ana'), 'checking it off finished it');
+
+    // Managers add, reorder, edit, remove and reopen.
+    await page.clearSite();
+    await page.eval(`localStorage.setItem('koda-ops.v1.code', '"${CODE}"')`);
+    await page.goto('/?me=Max&tab=projects');
+    await page.waitFor('[data-act=pj-move]');
+    check(await page.hasText('For Mia'), 'managers see the one set aside for Mia, and who it is for');
+    const order = () => page.eval(`[...document.querySelectorAll('.pj-list:not(.pj-done) .pj-row')].map((row) => row.querySelector('.pj-title').childNodes[0].textContent.trim()).join('|')`);
+    const before = (await order()).split('|');
+    check(before.length >= 3, 'a few to sort');
+    await page.click(`[data-act=pj-move][data-dir=up][aria-label="Move ${before[2]} up"]`);
+    await sleep(300);
+    const after = (await order()).split('|');
+    check(after[1] === before[2] && after[2] === before[1], 'the up arrow moves it up one');
+    check(await page.eval(`document.querySelector('.pj-row [data-act=pj-move][data-dir=up]').disabled`), 'the top one has no way up');
+    await sleep(1500);
+    check((await api({ action: 'mgrProjects', code: CODE })).open.map((item) => item.title).join('|') === after.join('|'), 'the new order is saved');
+    await page.shot('phone-projects-manager');
+    await page.noSideScroll('projects, manager');
+
+    await page.click('[data-act=pj-add]');
+    await page.waitFor('.sheet #project-title');
+    await page.click('.sheet button[type=submit]');
+    await page.waitText('Please say what the project is.');
+    await page.type('#project-title', 'Cut the bolts between the rigs');
+    await page.shot('phone-projects-add');
+    await page.click('.sheet button[type=submit]');
+    await page.waitText('Added at the bottom.');
+    check((await order()).split('|').slice(-1)[0] === 'Cut the bolts between the rigs', 'a new one goes last');
+
+    await page.click('[data-act=pj-edit][aria-label="Edit Cut the bolts between the rigs"]');
+    await page.waitText('Edit project');
+    await page.setValue('#project-title', 'Cut the bolts between all the rigs');
+    await page.click('.sheet button[type=submit]');
+    await page.waitText('Cut the bolts between all the rigs');
+    await page.click('[data-act=pj-edit][aria-label="Edit Cut the bolts between all the rigs"]');
+    await page.click('.sheet [data-act=pj-remove]');
+    await page.waitText('Remove this project?');
+    await page.click('.sheet .btn', { text: 'Remove' });
+    await page.waitText('Removed.');
+    await page.gone('Cut the bolts between all the rigs');
+
+    await page.click('[data-act=pj-done]');
+    await page.waitText('Done by Ana');
+    await page.click('[data-act=pj-reopen]');
+    await page.waitText('Back on the list, at the bottom.');
+    check((await order()).split('|').slice(-1)[0] === 'Organize the open gym shelving', 'reopened, it goes last');
+
+    // Six tabs still fit a narrow phone, and the desktop layout holds.
+    await page.viewport(320, 640, true);
+    await page.goto('/?me=Max&tab=projects');
+    await page.waitFor('[data-act=pj-move]');
+    await page.noSideScroll('projects, narrow phone');
+    check(await page.eval(`[...document.querySelectorAll('.tab')].every((el) => el.scrollWidth <= el.clientWidth + 1)`), '320 wide: the six tab labels fit');
+    await page.shot('narrow-projects-manager');
+    await page.viewport(1280, 800, false);
+    await page.goto('/?me=Max&tab=projects');
+    await page.waitFor('[data-act=pj-move]');
+    await page.noSideScroll('projects, desktop');
+    await page.shot('desktop-projects-manager');
+    await page.resetWorld();
+  },
+
   async oneoffWho(page) {
     // Picking who a one-off is for leaves only the days they can work, like Assign and Move.
     await page.viewport(390, 844, true);
