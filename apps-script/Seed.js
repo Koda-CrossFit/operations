@@ -48,8 +48,7 @@ function adminSetup_(req) {
   Object.keys(HEADERS_).forEach(function (tab) {
     ensureTab_(book, tab);
   });
-  props.setProperty(PROP_PROJECTS_, '1');
-  req_().projectsReady = true;
+  markLateTabsReady_();
   removeBlankFirstTab_(book);
 
   seedSettings_(req, managers, warnings);

@@ -2111,7 +2111,7 @@ test('every manager action needs the code', () => {
   const gas = built();
   gas.setNow(at(MON, '10:00'));
   const reads = ['mgrCheck', 'mgrOverview', 'mgrBoard', 'mgrHours', 'mgrRecurring', 'mgrProjects'];
-  const writes = ['mgrOneOffAdd', 'mgrOneOffEdit', 'mgrOneOffDelete', 'mgrAssign', 'mgrTaskDone', 'mgrTaskRemove', 'mgrRebuild', 'mgrRemind', 'mgrHoursAdd', 'mgrHoursEdit', 'mgrHoursDelete', 'mgrRecurringAdd', 'mgrRecurringEdit', 'mgrProjectAdd', 'mgrProjectEdit', 'mgrProjectOrder', 'mgrProjectRemove', 'mgrProjectReopen', 'adminEnsureTabs'];
+  const writes = ['mgrOneOffAdd', 'mgrOneOffEdit', 'mgrOneOffDelete', 'mgrAssign', 'mgrTaskDone', 'mgrTaskRemove', 'mgrRebuild', 'mgrRemind', 'mgrHoursAdd', 'mgrHoursEdit', 'mgrHoursDelete', 'mgrRecurringAdd', 'mgrRecurringEdit', 'mgrProjectAdd', 'mgrProjectEdit', 'mgrProjectOrder', 'mgrProjectRemove', 'mgrProjectReopen', 'adminEnsureTabs', 'mgrSuppliesDone'];
   const snapshot = JSON.stringify([gas.rows('Schedule'), gas.rows('One-Offs'), gas.rows('Hours'), gas.rows('Tasks')]);
   reads.forEach((action) => refused(gas.get({ action, code: 'wrong' }), /manager code/));
   reads.concat(writes).forEach((action) => {
@@ -2303,7 +2303,7 @@ test('mgrOverview: this week in one reply, with the documented shape and the rig
   gas.sheet('Closed Days').appendRow([SUN, 'Meet day']);
 
   const ov = ok(gas.get({ action: 'mgrOverview', code: CODE }));
-  deepKeys(ov, ['ok', 'weekOf', 'label', 'published', 'counts', 'days', 'hours', 'tasks', 'oneOffs', 'staffNames'], 'mgrOverview');
+  deepKeys(ov, ['ok', 'weekOf', 'label', 'published', 'counts', 'days', 'hours', 'tasks', 'oneOffs', 'supplies', 'staffNames'], 'mgrOverview');
   assert.deepStrictEqual([ov.weekOf, ov.label, ov.published], [MON, 'Nov 9 - 15', true]);
 
   const rows = scheduleRows(gas).filter((row) => row.Date >= MON && row.Date <= SUN);
@@ -2548,7 +2548,7 @@ test('availability weeks: a Saturday sees the coming week as past due, and Monda
 test('setup: lays out every tab, with frozen bold headers and the seed data', () => {
   const gas = world();
   const book = gas.book();
-  const expected = ['Staff', 'Tasks', 'One-Offs', 'Availability', 'Time Off', 'Schedule', 'Hours', 'Monthly Hours', 'Log', 'Settings', 'Closed Days', 'Extra Work', 'Projects'];
+  const expected = ['Staff', 'Tasks', 'One-Offs', 'Availability', 'Time Off', 'Schedule', 'Hours', 'Monthly Hours', 'Log', 'Settings', 'Closed Days', 'Extra Work', 'Projects', 'Supplies'];
   assert.deepStrictEqual(book.getSheets().map((sheet) => sheet.getName()).sort(), expected.slice().sort());
   assert.strictEqual(book.getSheetByName('Sheet1'), null, 'the blank first tab is gone');
   assert.strictEqual(book.getSpreadsheetTimeZone(), 'America/Denver');
@@ -4125,4 +4125,56 @@ test('adminEnsureTabs: a sheet made before Projects keeps working, then gets the
   ok(gas.post({ action: 'projectTake', name: 'Ben', id: shelves.id }));
   assert.strictEqual(projectRows(gas, shelves.id).length, 1);
   assert.ok(gas.state.batchRanges.slice(-1)[0].some((range) => /Projects/.test(range)), 'from then on the batch reads it');
+});
+
+/* ------------------------------------------------------------------- supplies ---- */
+
+test('supplies: what staff report at clock-out shows on the Overview until a manager clears it', () => {
+  const gas = built();
+  gas.setNow(at(TUE, '15:00'));
+  refused(gas.post({ action: 'suppliesReport', name: 'Ana', text: '   ' }), /out or running low/);
+  refused(gas.post({ action: 'suppliesReport', name: 'Nobody', text: 'Soap' }), /.+/);
+  ok(gas.post({ action: 'suppliesReport', name: 'Ana', kinds: ['Cleaning', 'Bogus'], text: 'Paper towels and hand soap' }));
+  ok(gas.post({ action: 'suppliesReport', name: 'Ana', kinds: ['Cleaning'], text: 'Paper towels and hand soap' }), 'a retry');
+  gas.setNow(at(TUE, '16:00'));
+  ok(gas.post({ action: 'suppliesReport', name: 'Ben', kinds: ['Retail'], text: 'Protein bars' }));
+  assert.deepStrictEqual(
+    gas.rows('Supplies').map((row) => [row.Name, row.Category, row.What, row.Status]),
+    [['Ana', 'Cleaning', 'Paper towels and hand soap', 'open'], ['Ben', 'Retail', 'Protein bars', 'open']],
+    'a retry the same day is not doubled, and an unknown kind is dropped'
+  );
+  const ov = ok(gas.get({ action: 'mgrOverview', code: CODE }));
+  ov.supplies.forEach((item) => deepKeys(item, ['id', 'name', 'kinds', 'text', 'at'], 'supply'));
+  assert.deepStrictEqual(
+    ov.supplies.map((item) => [item.name, item.kinds, item.text, item.at]),
+    [['Ben', ['Retail'], 'Protein bars', 'Tue, Nov 10 at 4:00 PM'], ['Ana', ['Cleaning'], 'Paper towels and hand soap', 'Tue, Nov 10 at 3:00 PM']],
+    'newest first'
+  );
+  const cleared = ok(gas.post({ action: 'mgrSuppliesDone', code: CODE, by: 'Mia', id: ov.supplies[0].id }));
+  assert.deepStrictEqual(cleared.supplies.map((item) => item.text), ['Paper towels and hand soap']);
+  const row = gas.rows('Supplies').find((one) => one.What === 'Protein bars');
+  assert.deepStrictEqual([row.Status, row['Done By']], ['done', 'Mia']);
+  ok(gas.post({ action: 'mgrSuppliesDone', code: CODE, by: 'Mia', id: ov.supplies[0].id }), 'clearing twice is fine');
+  refused(gas.post({ action: 'mgrSuppliesDone', code: CODE, by: 'Mia', id: 'S-nope' }), /can't find/);
+  ok(gas.post({ action: 'suppliesReport', name: 'Mia', text: 'Shirts in size M' }), 'managers can report too');
+  ['supplies low', 'supplies handled'].forEach((action) => assert.ok(gas.rows('Log').some((line) => line.Action === action), action));
+  gas.setNow(at(WED, '09:00'));
+  ok(gas.post({ action: 'suppliesReport', name: 'Ana', kinds: ['Cleaning'], text: 'Paper towels and hand soap' }));
+  assert.strictEqual(gas.rows('Supplies').filter((one) => one.What === 'Paper towels and hand soap').length, 2, 'the same words on another day count again');
+  assert.ok(!/@/.test(JSON.stringify(ok(gas.get({ action: 'mgrOverview', code: CODE })).supplies)), 'no email addresses');
+});
+
+test('supplies: an older sheet without the Supplies tab keeps working, and adminEnsureTabs adds it', () => {
+  const gas = built();
+  const book = gas.book();
+  book.deleteSheet(book.getSheetByName('Supplies'));
+  gas.state.properties.delete('SUPPLIES_TAB');
+  gas.setNow(at(TUE, '09:00'));
+  assert.deepStrictEqual(ok(gas.get({ action: 'mgrOverview', code: CODE })).supplies, []);
+  ok(gas.get({ action: 'boot', name: 'Ana' }), 'the site still opens');
+  refused(gas.post({ action: 'suppliesReport', name: 'Ana', text: 'Soap' }), /tell a manager/);
+  assert.ok(gas.state.batchRanges.slice(-1)[0].every((range) => !/Supplies/.test(range)), 'the batch never asks for the missing tab');
+  assert.deepStrictEqual(ok(gas.post({ action: 'adminEnsureTabs', code: CODE })).added, ['Supplies']);
+  ok(gas.post({ action: 'suppliesReport', name: 'Ana', text: 'Soap' }));
+  assert.strictEqual(gas.rows('Supplies').length, 1);
 });

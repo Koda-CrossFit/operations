@@ -62,6 +62,7 @@ function actionTable_() {
     taskClaim: { run: apiTaskClaim_, write: true },
     projectTake: { run: apiProjectTake_, write: true },
     projectBack: { run: apiProjectBack_, write: true },
+    suppliesReport: { run: apiSuppliesReport_, write: true },
     clockIn: { run: apiClockIn_, write: true },
     clockOut: { run: apiClockOut_, write: true },
     clockFix: { run: apiClockFix_, write: true },
@@ -81,6 +82,7 @@ function actionTable_() {
     mgrProjectRemove: { run: apiMgrProjectRemove_, manager: true, write: true },
     mgrProjectReopen: { run: apiMgrProjectReopen_, manager: true, write: true },
     adminEnsureTabs: { run: apiAdminEnsureTabs_, manager: true, write: true },
+    mgrSuppliesDone: { run: apiMgrSuppliesDone_, manager: true, write: true },
     mgrRecurringAdd: { run: apiMgrRecurringAdd_, manager: true, write: true },
     mgrRecurringEdit: { run: apiMgrRecurringEdit_, manager: true, write: true },
     mgrOneOffAdd: { run: apiMgrOneOffAdd_, manager: true, write: true, notify: true },
@@ -1665,6 +1667,7 @@ function apiMgrOverview_() {
         var row = rowOfOneOff_(item.id);
         return { id: item.id, title: item.title, who: row ? row.name : '', dayLabel: row ? dayLabel_(row.date) : '', status: oneOffState_(item, row) };
       }),
+    supplies: openSupplies_(),
     staffNames: activeStaff_().map(function (person) {
       return person.name;
     }),
@@ -1812,6 +1815,53 @@ function apiMgrOneOffDelete_(req) {
 }
 
 /* ---------------------------------------------------------- managers: the week ---- */
+
+/* ------------------------------------------------------------------ supplies ---- */
+
+/** What's still out or running low, newest first, for the managers. */
+function openSupplies_() {
+  return supplies_()
+    .filter(function (item) {
+      return item.status === 'open';
+    })
+    .map(function (item) {
+      return { id: item.id, name: item.name, kinds: item.kinds, text: item.text, at: stampLabel_(item.addedAt) };
+    });
+}
+
+/** The question at clock-out: anything out or running low? The same words from the same person that day only count once. */
+function apiSuppliesReport_(req) {
+  var person = requireStaff_(req.name);
+  var text = cleanText_(req.text, MAX_TEXT_);
+  if (!text) fail_("Please say what's out or running low.");
+  var kinds = parseList_(req.kinds).filter(function (kind) {
+    return SUPPLY_KINDS_.indexOf(kind) >= 0;
+  });
+  if (!tabReady_(TABS_.SUPPLIES)) fail_("The sheet isn't set up for supplies yet. Please tell a manager instead.");
+  var info = nowInfo_();
+  var already = supplies_().some(function (item) {
+    return item.name === person.name && item.text === text && item.addedAt && dateString_(item.addedAt) === info.date;
+  });
+  if (!already) {
+    appendRows_(TABS_.SUPPLIES, [{ ID: newId_('S-'), 'Added At': info.now, Name: person.name, Category: kinds.join(', '), What: text, Status: 'open', 'Done By': '', 'Done At': '' }]);
+    log_(person.name, 'supplies low', (kinds.length ? kinds.join(', ') + ': ' : '') + text);
+  }
+  return {};
+}
+
+/** A manager has it in hand: it comes off the Overview. */
+function apiMgrSuppliesDone_(req) {
+  var item = supplies_().filter(function (one) {
+    return one.id === text_(req.id);
+  })[0];
+  if (!item) fail_("We can't find that one. It may have been cleared already.");
+  if (item.status === 'open') {
+    var by = managerName_(req.by);
+    updateRow_(TABS_.SUPPLIES, item._row, { Status: 'done', 'Done By': by, 'Done At': nowInfo_().now });
+    log_(by, 'supplies handled', item.text);
+  }
+  return { supplies: openSupplies_() };
+}
 
 /* ------------------------------------------------------------------ projects ---- */
 
@@ -2115,7 +2165,7 @@ function apiAdminEnsureTabs_() {
     ensureTab_(book, tab);
     added.push(tab);
   });
-  PropertiesService.getScriptProperties().setProperty(PROP_PROJECTS_, '1');
+  markLateTabsReady_();
   // Start this run's reads over, so the batch asks for the new tab and sees the headers just written.
   SpreadsheetApp.flush();
   resetRequestCache_();

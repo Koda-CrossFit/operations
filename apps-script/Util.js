@@ -449,9 +449,7 @@ function readBatch_() {
     if (denver_(new Date(2026, 6, 1, 12), 'HH') !== '12') throw new Error("The script's clock isn't on Denver time, and serialToDate_ needs it to be.");
     if (cache.wrote) SpreadsheetApp.flush();
     cache.wrote = false;
-    var tabs = Object.keys(HEADERS_).filter(function (tab) {
-      return tab !== TABS_.PROJECTS || projectsReady_(); // asking for a tab the sheet doesn't have would fail the whole batch
-    });
+    var tabs = Object.keys(HEADERS_).filter(tabReady_); // asking for a tab the sheet doesn't have would fail the whole batch
     var reply = Sheets.Spreadsheets.Values.batchGet(id, {
       ranges: tabs.map(batchRange_),
       valueRenderOption: 'UNFORMATTED_VALUE',
@@ -847,16 +845,55 @@ function oneOffs_() {
   });
 }
 
-/** Whether the sheet has its Projects tab yet. Setup and adminEnsureTabs say so once they've made it. */
-function projectsReady_() {
+/** Whether the sheet has this tab yet: always, unless it's one of LATE_TABS_ and setup or adminEnsureTabs hasn't said so. */
+function tabReady_(tab) {
+  var prop = LATE_TABS_[tab];
+  if (!prop) return true;
   var cache = req_();
-  if (cache.projectsReady === undefined) cache.projectsReady = PropertiesService.getScriptProperties().getProperty(PROP_PROJECTS_) === '1';
-  return cache.projectsReady;
+  if (!cache.ready) cache.ready = {};
+  if (cache.ready[tab] === undefined) cache.ready[tab] = PropertiesService.getScriptProperties().getProperty(prop) === '1';
+  return cache.ready[tab];
+}
+
+/** Says the sheet now has every late tab. */
+function markLateTabsReady_() {
+  var props = PropertiesService.getScriptProperties();
+  Object.keys(LATE_TABS_).forEach(function (tab) {
+    props.setProperty(LATE_TABS_[tab], '1');
+  });
+  req_().ready = {};
+}
+
+/** What staff said is out or running low, newest first. Nothing on a sheet without the tab yet. */
+function supplies_() {
+  if (!tabReady_(TABS_.SUPPLIES)) return [];
+  return typed_(TABS_.SUPPLIES, function (rows) {
+    return rows
+      .map(function (row) {
+        return {
+          id: text_(row['ID']),
+          addedAt: toDate_(row['Added At']),
+          name: text_(row['Name']),
+          kinds: parseList_(row['Category']),
+          text: text_(row['What']),
+          status: text_(row['Status']).toLowerCase() || 'open',
+          doneBy: text_(row['Done By']),
+          doneAt: toDate_(row['Done At']),
+          _row: row._row,
+        };
+      })
+      .filter(function (item) {
+        return item.id && item.text;
+      })
+      .sort(function (a, b) {
+        return (b.addedAt ? b.addedAt.getTime() : 0) - (a.addedAt ? a.addedAt.getTime() : 0);
+      });
+  });
 }
 
 /** The Projects tab, top priority first: lowest Order, then the order of the rows. Nothing at all on a sheet without the tab yet. */
 function projects_() {
-  if (!projectsReady_()) return [];
+  if (!tabReady_(TABS_.PROJECTS)) return [];
   return typed_(TABS_.PROJECTS, function (rows) {
     return rows
       .map(function (row) {

@@ -24,6 +24,7 @@ var TABS_ = {
   CLOSED: 'Closed Days',
   EXTRA: 'Extra Work',
   PROJECTS: 'Projects',
+  SUPPLIES: 'Supplies',
 };
 
 /** Every tab but Monthly Hours, which is laid out by hand in Seed.js. A run's one batched read (readBatch_ in Util.js) asks for each of these. */
@@ -40,6 +41,7 @@ var HEADERS_ = {
   'Closed Days': ['Date', 'Note'],
   'Extra Work': ['ID', 'Date', 'Name', 'Work', 'Added At'],
   Projects: ['ID', 'Order', 'Project', 'Details', 'Who', 'Status', 'Added', 'Added By', 'Done By', 'Done At'],
+  Supplies: ['ID', 'Added At', 'Name', 'Category', 'What', 'Status', 'Done By', 'Done At'],
 };
 
 var TEXT_FORMAT_ = '@'; // plain text, so Sheets leaves '2026-11-09' and '09:00' alone
@@ -66,6 +68,7 @@ var COLUMN_FORMATS_ = {
   'Closed Days': { Date: TEXT_FORMAT_, Note: TEXT_FORMAT_ },
   'Extra Work': { ID: TEXT_FORMAT_, Date: TEXT_FORMAT_, Work: TEXT_FORMAT_, 'Added At': STAMP_FORMAT_ },
   Projects: { ID: TEXT_FORMAT_, Project: TEXT_FORMAT_, Details: TEXT_FORMAT_, Who: TEXT_FORMAT_, Status: TEXT_FORMAT_, Added: STAMP_FORMAT_, 'Done At': STAMP_FORMAT_ },
+  Supplies: { ID: TEXT_FORMAT_, 'Added At': STAMP_FORMAT_, Category: TEXT_FORMAT_, What: TEXT_FORMAT_, Status: TEXT_FORMAT_, 'Done At': STAMP_FORMAT_ },
 };
 
 /** Columns read back as 'YYYY-MM-DD', whatever Sheets turned them into. A number in one of these reads back as a date too. */
@@ -94,6 +97,7 @@ var COLUMN_WIDTHS_ = {
   'Closed Days': { Date: 90, Note: 240 },
   'Extra Work': { ID: 110, Date: 90, Name: 110, Work: 480, 'Added At': 150 },
   Projects: { ID: 110, Order: 60, Project: 320, Details: 380, Who: 140, Status: 70, Added: 150, 'Added By': 90, 'Done By': 90, 'Done At': 150 },
+  Supplies: { ID: 110, 'Added At': 150, Name: 110, Category: 150, What: 420, Status: 70, 'Done By': 90, 'Done At': 150 },
 };
 
 var SERIAL_ZERO_MS_ = -2209161600000; // 1899-12-30 as UTC, the day Sheets counts its dates from
@@ -146,7 +150,9 @@ var PROP_WEEK_PREFIX_ = 'RUN_WEEK_'; // RUN_WEEK_2026-11-09_DONE and its step ma
 var PROP_THURSDAY_PREFIX_ = 'RUN_THU_';
 var PROP_HOLD_WEEK_ = 'HOLD_WEEK'; // a Monday: that week has no deadline and doesn't build until a manager runs it
 var PROP_NIGHTLY_ = 'RUN_NIGHT'; // the date of the last nightly run
-var PROP_PROJECTS_ = 'PROJECTS_TAB'; // set once the sheet has a Projects tab: until then nothing reads it, so an older sheet keeps working
+/** Tabs added after the first setup, and the Script Property that says the sheet has each one. Until it does, nothing reads that tab, so an older sheet keeps working. */
+var LATE_TABS_ = { Projects: 'PROJECTS_TAB', Supplies: 'SUPPLIES_TAB' };
+var SUPPLY_KINDS_ = ['Cleaning', 'Retail', 'Other'];
 var PROP_MONTHLY_ = 'RUN_MONTH'; // the month, as 2026-11, whose first-of-the-month email has gone out
 
 var SOURCE_TAB_ = 'employees and rankings';

@@ -551,6 +551,9 @@ const SCENES = {
     await page.shot('phone-today-nothing-clocked-in');
     await sleep(900); // a second clock tap right after the first is ignored, on purpose
     await page.click('.clock-small [data-act=clock-out]');
+    await page.waitText('Are we out or running low on any supplies');
+    await page.click('.sheet .btn', { text: "No, we're all set" });
+    await page.gone('Are we out or running low');
     await page.waitText('Clocked out at');
     await page.noSideScroll('today, nothing');
 
@@ -1687,6 +1690,63 @@ const SCENES = {
   },
 
   /* A missed task that got done after all: a manager checks it off. */
+  async supplies(page) {
+    // Every clock-out asks about supplies. "No" just closes; "Yes" sends it to the managers' Overview.
+    await page.viewport(390, 844, true);
+    await page.resetWorld();
+    await page.clearSite();
+    await page.goto('/?me=Dev');
+    await page.waitFor('.clock-small [data-act=clock-in]');
+    await page.click('.clock-small [data-act=clock-in]');
+    await page.waitText('Since');
+    await sleep(900); // a second clock tap right after the first is ignored, on purpose
+    await page.click('.clock-small [data-act=clock-out]');
+    await page.waitText('Are we out or running low on any supplies (Cleaning, Retail, other)?');
+    await page.shot('phone-supplies-ask');
+    await page.noSideScroll('supplies question');
+    await page.click('[data-act=sup-yes]');
+    await page.waitFor('#supplies-text');
+    await page.click('.sheet button[type=submit]');
+    await page.waitText("Please say what's out or running low.");
+    await page.click('[data-act=sup-kind][data-value=Cleaning]');
+    await page.type('#supplies-text', 'Paper towels and hand soap');
+    await page.shot('phone-supplies-yes');
+    await page.noSideScroll('supplies answer');
+    await page.click('.sheet button[type=submit]');
+    await page.waitText('Thanks. The managers will see it.');
+    await page.gone('Are we out or running low');
+    await sleep(1500);
+    const reported = (await api({ action: 'mgrOverview', code: CODE })).supplies;
+    check(reported.length === 1 && reported[0].text === 'Paper towels and hand soap' && reported[0].kinds.join() === 'Cleaning' && reported[0].name === 'Dev', 'the answer reached the managers');
+
+    await setTime('2026-11-10T12:00:00-07:00');
+    await page.goto('/?me=Dev');
+    await page.waitFor('.clock-small [data-act=clock-in]');
+    await page.click('.clock-small [data-act=clock-in]');
+    await page.waitText('Since');
+    await setTime('2026-11-10T12:30:00-07:00');
+    await sleep(900);
+    await page.click('.clock-small [data-act=clock-out]');
+    await page.waitText('Are we out or running low');
+    await page.click('.sheet .btn', { text: "No, we're all set" });
+    await page.gone('Are we out or running low');
+    await sleep(1200);
+    check((await api({ action: 'mgrOverview', code: CODE })).supplies.length === 1, '"No" sends nothing');
+
+    await page.clearSite();
+    await page.eval(`localStorage.setItem('koda-ops.v1.code', '"${CODE}"')`);
+    await page.goto('/?me=Max&tab=manage');
+    await page.waitText('Out or running low');
+    check(await page.hasText('Paper towels and hand soap'), 'the managers see it on the Overview');
+    await page.shot('phone-supplies-overview');
+    await page.noSideScroll('supplies on the Overview');
+    await page.click('[data-act=sup-done]');
+    await page.waitText('Cleared.');
+    await page.gone('Out or running low');
+    check((await api({ action: 'mgrOverview', code: CODE })).supplies.length === 0, 'Got it clears it');
+    await page.resetWorld();
+  },
+
   async projects(page) {
     // Staff take a project, see it on Today, put it back, take it again and check it off.
     await page.viewport(390, 844, true);

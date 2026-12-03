@@ -639,6 +639,15 @@ select.input{
 .pick[aria-pressed=true]{background:var(--tint);border-color:var(--koda);color:var(--koda);font-weight:600}
 .pick:disabled{color:#A0ABB7;background:var(--soft);border-color:var(--line)}
 .oo-list-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px}
+/* ----- supplies ----- */
+.sup-q{font-size:17px;line-height:1.4;font-weight:600;color:var(--ink)}
+.sup-btns{display:flex;flex-direction:column;gap:10px;margin-top:18px}
+.sup-list{list-style:none;margin:10px 0 0;padding:0}
+.sup-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.sup-text{flex:1;min-width:0}
+.sup-what{font-size:16px;line-height:1.35;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.sup-meta{font-size:14px;line-height:1.4;color:var(--muted)}
+.sup-row .btn{flex:none;width:auto;min-height:44px;padding:6px 14px;font-size:14px;border-radius:10px;border-color:var(--line);color:var(--koda)}
 /* ----- projects ----- */
 .pj-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .pj-head .btn{width:auto;flex:none}
@@ -2880,9 +2889,32 @@ function viewMgrOverview(view) {
   const stat = (count, label, bad) => html`<div class="ov-stat${bad && count ? ' is-bad' : ''}"><b>${count}</b><span>${label}</span></div>`;
   const num = (hours) => html`<td class="ov-num${Number(hours) ? '' : ' is-zero'}">${hoursNumber(hours)}</td>`;
   const anyOnClock = ov.hours.people.some((person) => person.onClock);
+  const supplies = ov.supplies || [];
   return html`
     <div class="ov">
       <div class="ov-col">
+        ${supplies.length
+          ? html`
+            <section class="card ov-card" aria-label="Supplies out or running low">
+              <div class="ov-head">
+                <div>
+                  <p class="ov-kicker">Supplies</p>
+                  <h2 class="h2">Out or running low</h2>
+                </div>
+                <span class="chip chip-danger">${supplies.length}</span>
+              </div>
+              <ul class="sup-list">
+                ${supplies.map((item) => html`
+                  <li class="sup-row" data-key="sup:${item.id}">
+                    <div class="sup-text">
+                      <div class="sup-what">${item.text}</div>
+                      <div class="sup-meta">${[item.kinds.join(', '), who(item.name), item.at].filter(Boolean).join(' · ')}</div>
+                    </div>
+                    <button type="button" class="btn btn-line" data-act="sup-done" data-id="${item.id}" aria-label="Got it: ${item.text}" ${isBusy('supDone:' + item.id) ? new Safe('disabled') : ''}>Got it</button>
+                  </li>`)}
+              </ul>
+            </section>`
+          : ''}
         <section class="card ov-card" aria-label="This week">
           <div class="ov-head">
             <div>
@@ -3976,6 +4008,31 @@ const SHEETS = {
         </div>
       </form>`);
   },
+  supplies() {
+    const state = form('supplies');
+    const kinds = state.kinds || [];
+    return sheetFrame('Before you go', html`
+      <p class="sup-q">Are we out or running low on any supplies (Cleaning, Retail, other)?</p>
+      ${state.step !== 'yes'
+        ? html`
+          <div class="sup-btns">
+            <button type="button" class="btn btn-primary" data-act="sup-yes">Yes, something's low</button>
+            <button type="button" class="btn btn-line" data-act="sheet-close">No, we're all set</button>
+          </div>`
+        : html`
+          <form data-submit="supplies" novalidate>
+            <div class="group" role="group" aria-label="What kind">
+              <div class="label">What kind? <span class="opt">(pick any)</span></div>
+              <div class="picks">${['Cleaning', 'Retail', 'Other'].map((kind) => html`<button type="button" class="pick pick-big" aria-pressed="${kinds.indexOf(kind) >= 0 ? 'true' : 'false'}" data-act="sup-kind" data-value="${kind}">${kind}</button>`)}</div>
+            </div>
+            <label class="field">
+              <span class="label">What's out or running low?</span>
+              <textarea class="input" id="supplies-text" rows="3" maxlength="500" data-form="supplies" data-field="text" placeholder="Paper towels, protein bars">${state.text || ''}</textarea>
+            </label>
+            ${fieldError('supplies')}
+            <button type="submit" class="btn btn-primary form-btn">Send</button>
+          </form>`}`);
+  },
   project(data) {
     const state = form('project');
     const everyone = S.mgr.projects ? S.mgr.projects.staffNames : [];
@@ -4112,7 +4169,7 @@ function dropSheetHistory() {
 function closeSheet() {
   dropSheetHistory();
   S.sheet = null;
-  S.errors.addHours = S.errors.fix = S.errors.move = S.errors.entry = S.errors.oneoffEdit = S.errors.repeatEdit = S.errors.repeatEditTitle = S.errors.project = S.errors.projectTitle = S.errors.confirm = '';
+  S.errors.addHours = S.errors.fix = S.errors.move = S.errors.entry = S.errors.oneoffEdit = S.errors.repeatEdit = S.errors.repeatEditTitle = S.errors.project = S.errors.projectTitle = S.errors.supplies = S.errors.confirm = '';
   render();
   if (sheetOpener && document.contains(sheetOpener)) sheetOpener.focus({ preventScroll: true });
   sheetOpener = null;
@@ -4200,6 +4257,13 @@ function clockIn() {
 function clockOut() {
   if (tooSoon('clock', 800)) return;
   Q.add('clockOut', { name: S.me, at: Date.now() }, { label: nowLabel() });
+  askAboutSupplies();
+}
+/* Every clock-out asks it. "No" just closes; anything else goes to the managers' Overview. */
+function askAboutSupplies() {
+  S.forms.supplies = { step: 'ask', kinds: [], text: '' };
+  S.errors.supplies = '';
+  openSheet('supplies', {});
 }
 function maybeNudge(task) {
   const view = S.view;
@@ -4747,6 +4811,38 @@ const A = {
   'mgr-group'(el) {
     const key = el.dataset.key2;
     S.mgr.open[key] = !groupOpen(key);
+    render();
+  },
+  'sup-yes'() {
+    form('supplies').step = 'yes';
+    render();
+    const box = $('#supplies-text');
+    if (box) box.focus({ preventScroll: true });
+  },
+  'sup-kind'(el) {
+    const state = form('supplies');
+    const kinds = state.kinds || [];
+    const kind = el.dataset.value;
+    state.kinds = kinds.indexOf(kind) >= 0 ? kinds.filter((one) => one !== kind) : kinds.concat([kind]);
+    render();
+  },
+  async 'sup-done'(el) {
+    const key = 'supDone:' + el.dataset.id;
+    if (isBusy(key)) return;
+    S.busy[key] = true;
+    render();
+    try {
+      const reply = await apiWrite('mgrSuppliesDone', { code: S.code, id: el.dataset.id, by: S.me });
+      if (reply.ok === false) showToast(reply.error);
+      else if (S.mgr.overview) {
+        S.mgr.overview.supplies = reply.supplies;
+        store.set('overview', S.mgr.overview);
+        showToast('Cleared.');
+      }
+    } catch (err) {
+      showToast(OFFLINE_MESSAGE);
+    }
+    S.busy[key] = false;
     render();
   },
   'pj-take'(el) {
@@ -5309,6 +5405,20 @@ const SUBMITS = {
     }
     S.busy.oneoffEdit = false;
     render();
+  },
+  supplies() {
+    const state = form('supplies');
+    const text = (state.text || '').trim();
+    if (!text) {
+      S.errors.supplies = "Please say what's out or running low.";
+      render();
+      const box = $('#supplies-text');
+      if (box) box.focus();
+      return;
+    }
+    Q.add('suppliesReport', { name: S.me, kinds: state.kinds || [], text });
+    closeSheet();
+    showToast('Thanks. The managers will see it.', 3000);
   },
   async project(el) {
     const state = form('project');
