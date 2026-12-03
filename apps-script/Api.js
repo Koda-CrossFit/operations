@@ -1845,6 +1845,9 @@ function apiSuppliesReport_(req) {
   if (!already) {
     appendRows_(TABS_.SUPPLIES, [{ ID: newId_('S-'), 'Added At': info.now, Name: person.name, Category: kinds.join(', '), What: text, Status: 'open', 'Done By': '', 'Done At': '' }]);
     log_(person.name, 'supplies low', (kinds.length ? kinds.join(', ') + ': ' : '') + text);
+    bestEffort_('supplies email', function () {
+      return alertAllowed_(person.name) && mailSuppliesLow_(person, kinds, text, info.now);
+    });
   }
   return {};
 }
@@ -2179,6 +2182,29 @@ function apiAdminEnsureTabs_() {
     ensureColumns_(tab, missing);
     added.push(tab + ': ' + missing.join(', '));
   });
+  // Settings added after the first setup. An older sheet sends supply emails to whoever replies already go to.
+  var keys = readTab_(TABS_.SETTINGS).map(function (row) {
+    return text_(row['Key']);
+  });
+  var late = [['supplies_email', text_(settings_().reply_to), SUPPLIES_EMAIL_NOTE_]].filter(function (item) {
+    return keys.indexOf(item[0]) < 0;
+  });
+  if (late.length) {
+    appendRows_(
+      TABS_.SETTINGS,
+      late.map(function (item) {
+        return { Key: item[0], Value: item[1], Notes: item[2] };
+      })
+    );
+    added.push(
+      'Settings: ' +
+        late
+          .map(function (item) {
+            return item[0];
+          })
+          .join(', ')
+    );
+  }
   if (added.length) log_('setup', 'tabs added', added.join('; '));
   return { added: added };
 }

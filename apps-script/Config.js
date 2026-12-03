@@ -153,6 +153,7 @@ var PROP_NIGHTLY_ = 'RUN_NIGHT'; // the date of the last nightly run
 /** Tabs added after the first setup, and the Script Property that says the sheet has each one. Until it does, nothing reads that tab, so an older sheet keeps working. */
 var LATE_TABS_ = { Projects: 'PROJECTS_TAB', Supplies: 'SUPPLIES_TAB' };
 var SUPPLY_KINDS_ = ['Cleaning', 'Retail', 'Other'];
+var SUPPLIES_EMAIL_NOTE_ = 'Who gets an email when someone says supplies are out or running low. Blank sends none.';
 var PROP_MONTHLY_ = 'RUN_MONTH'; // the month, as 2026-11, whose first-of-the-month email has gone out
 
 var SOURCE_TAB_ = 'employees and rankings';

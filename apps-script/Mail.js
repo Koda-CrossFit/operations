@@ -367,6 +367,17 @@ function mailManagerNotDone_(rows) {
   return sendToManagers_('Not done: ' + rows.map(rowLine_).join('; '), mailPage_(body, { label: 'Open ' + APP_NAME_, url: siteLink_('', 'manage') }));
 }
 
+/** Someone said at clock-out that supplies are out or running low. Goes only to Settings.supplies_email. */
+function mailSuppliesLow_(person, kinds, text, at) {
+  var to = text_(settings_().supplies_email);
+  if (!to) return false;
+  var body = para_(person.name + " says we're out or running low" + (kinds.length ? ' (' + kinds.join(', ') + ')' : '') + ':');
+  body += '<p style="margin:0 0 14px;font-size:18px;line-height:1.4;font-weight:600;color:#0C1A2B">' + esc_(text) + '</p>';
+  body += para_('Said at clock-out, ' + stampLabel_(at) + '. It stays at the top of Manage, Overview until someone taps Got it.');
+  var subject = 'Running low: ' + (text.length > 70 ? text.slice(0, 67) + '...' : text);
+  return sendMail_(to, 'Supplies email', subject, mailPage_(body, { label: 'Open ' + APP_NAME_, url: siteLink_('', 'manage') }));
+}
+
 /** Someone is out of town, and what got covered or not. */
 function mailManagerOutOfTown_(person, from, to, affected) {
   var body = para_(person.name + ' will be out of town ' + rangeLabel_(from, to) + '.');

@@ -2575,6 +2575,7 @@ test('setup: lays out every tab, with frozen bold headers and the seed data', ()
     site_url: 'https://koda-crossfit.github.io/operations/',
     first_week: '2026-11-09',
     thursday_heads_up: 'FALSE',
+    supplies_email: 'reply@example.com',
   });
 
   assert.strictEqual(gas.state.properties.get('MANAGER_CODE'), CODE);
@@ -4169,12 +4170,44 @@ test('supplies: an older sheet without the Supplies tab keeps working, and admin
   const book = gas.book();
   book.deleteSheet(book.getSheetByName('Supplies'));
   gas.state.properties.delete('SUPPLIES_TAB');
+  gas.sheet('Settings').deleteRow(gas.rows('Settings').find((row) => row.Key === 'supplies_email')._row);
   gas.setNow(at(TUE, '09:00'));
   assert.deepStrictEqual(ok(gas.get({ action: 'mgrOverview', code: CODE })).supplies, []);
   ok(gas.get({ action: 'boot', name: 'Ana' }), 'the site still opens');
   refused(gas.post({ action: 'suppliesReport', name: 'Ana', text: 'Soap' }), /tell a manager/);
   assert.ok(gas.state.batchRanges.slice(-1)[0].every((range) => !/Supplies/.test(range)), 'the batch never asks for the missing tab');
-  assert.deepStrictEqual(ok(gas.post({ action: 'adminEnsureTabs', code: CODE })).added, ['Supplies']);
+  assert.deepStrictEqual(ok(gas.post({ action: 'adminEnsureTabs', code: CODE })).added, ['Supplies', 'Settings: supplies_email']);
+  assert.strictEqual(gas.rows('Settings').find((row) => row.Key === 'supplies_email').Value, 'reply@example.com', 'an older sheet emails whoever replies already go to');
+  assert.deepStrictEqual(ok(gas.post({ action: 'adminEnsureTabs', code: CODE })).added, [], 'and running it again adds nothing');
   ok(gas.post({ action: 'suppliesReport', name: 'Ana', text: 'Soap' }));
   assert.strictEqual(gas.rows('Supplies').length, 1);
+});
+
+test('supplies: each new report emails Settings.supplies_email, and only that address', () => {
+  const gas = built();
+  setSetting(gas, 'live', 'TRUE');
+  setSetting(gas, 'supplies_email', 'supplies@example.com');
+  gas.setNow(at(TUE, '15:00'));
+  ok(gas.post({ action: 'suppliesReport', name: 'Ana', kinds: ['Cleaning', 'Retail'], text: 'Paper towels and protein bars' }));
+  ok(gas.post({ action: 'suppliesReport', name: 'Ana', kinds: ['Cleaning', 'Retail'], text: 'Paper towels and protein bars' }), 'a retry');
+  const sent = () => gas.state.mail.filter((mail) => /Running low: /.test(mail.subject));
+  assert.strictEqual(sent().length, 1, 'one email, not two');
+  assert.strictEqual(sent()[0].to, 'supplies@example.com', 'only to supplies_email, not every manager');
+  assert.strictEqual(sent()[0].subject, 'Running low: Paper towels and protein bars');
+  assert.ok(sent()[0].htmlBody.includes('Ana says we&#39;re out or running low (Cleaning, Retail):'), 'who said it, and what kind');
+  assert.match(sent()[0].htmlBody, /Paper towels and protein bars/);
+  assert.match(sent()[0].htmlBody, /Tue, Nov 10 at 3:00 PM/);
+  assert.match(sent()[0].htmlBody, /tab=manage/);
+  ok(gas.post({ action: 'suppliesReport', name: 'Ben', text: 'x'.repeat(90) }));
+  assert.strictEqual(sent()[1].subject, 'Running low: ' + 'x'.repeat(67) + '...', 'a long one is cut short in the subject');
+
+  setSetting(gas, 'supplies_email', '');
+  ok(gas.post({ action: 'suppliesReport', name: 'Cora', text: 'Hand soap' }));
+  assert.strictEqual(sent().length, 2, 'blank sends none');
+  assert.strictEqual(gas.rows('Supplies').length, 3, 'the reports themselves still save');
+
+  setSetting(gas, 'live', 'FALSE');
+  setSetting(gas, 'supplies_email', 'supplies@example.com');
+  ok(gas.post({ action: 'suppliesReport', name: 'Cora', text: 'Spray bottles' }));
+  assert.deepStrictEqual([sent()[2].to, sent()[2].subject], ['test@example.com', '[TEST to Supplies email] Running low: Spray bottles'], 'test mode sends it to test_email');
 });
