@@ -34,7 +34,7 @@ var HEADERS_ = {
   'One-Offs': ['ID', 'Added', 'Added By', 'Task', 'Details', 'Priority', 'Minutes', 'Week Of', 'Day', 'Who', 'Status', 'Done By', 'Done At'],
   Availability: ['Week Of', 'Name', 'Submitted At', 'Late', 'None', 'Hours Wanted', 'Slots', 'Readable', 'Notes'],
   'Time Off': ['ID', 'Name', 'From', 'To', 'Note', 'Added At', 'Status'],
-  Schedule: ['ID', 'Week Of', 'Date', 'Day', 'Name', 'Task ID', 'One-Off ID', 'Task', 'Details', 'Priority', 'Minutes', 'Source', 'Status', 'Done At', 'Done By', 'Note', 'Rolled From', 'Project ID'],
+  Schedule: ['ID', 'Week Of', 'Date', 'Day', 'Name', 'Task ID', 'One-Off ID', 'Task', 'Details', 'Priority', 'Minutes', 'Source', 'Status', 'Done At', 'Done By', 'Note', 'Rolled From', 'Project ID', 'Assigned By', 'Assigned To', 'Assigned At', 'Told At', 'Seen At'],
   Hours: ['ID', 'Date', 'Name', 'In', 'Out', 'Hours', 'Source', 'Flag', 'Note', 'Edited By', 'Edited At'],
   Log: ['Time', 'Who', 'Action', 'Details'],
   Settings: ['Key', 'Value', 'Notes'],
@@ -61,7 +61,7 @@ var COLUMN_FORMATS_ = {
   'One-Offs': { ID: TEXT_FORMAT_, Added: STAMP_FORMAT_, Task: TEXT_FORMAT_, Details: TEXT_FORMAT_, Priority: TEXT_FORMAT_, 'Week Of': TEXT_FORMAT_, Day: TEXT_FORMAT_, Who: TEXT_FORMAT_, 'Done At': STAMP_FORMAT_ },
   Availability: { 'Week Of': TEXT_FORMAT_, 'Submitted At': STAMP_FORMAT_, Slots: TEXT_FORMAT_, Readable: TEXT_FORMAT_, Notes: TEXT_FORMAT_ },
   'Time Off': { ID: TEXT_FORMAT_, From: TEXT_FORMAT_, To: TEXT_FORMAT_, Note: TEXT_FORMAT_, 'Added At': STAMP_FORMAT_ },
-  Schedule: { ID: TEXT_FORMAT_, 'Week Of': TEXT_FORMAT_, Date: TEXT_FORMAT_, Day: TEXT_FORMAT_, 'Task ID': TEXT_FORMAT_, 'One-Off ID': TEXT_FORMAT_, Task: TEXT_FORMAT_, Details: TEXT_FORMAT_, Priority: TEXT_FORMAT_, 'Done At': STAMP_FORMAT_, Note: TEXT_FORMAT_, 'Rolled From': TEXT_FORMAT_, 'Project ID': TEXT_FORMAT_ },
+  Schedule: { ID: TEXT_FORMAT_, 'Week Of': TEXT_FORMAT_, Date: TEXT_FORMAT_, Day: TEXT_FORMAT_, 'Task ID': TEXT_FORMAT_, 'One-Off ID': TEXT_FORMAT_, Task: TEXT_FORMAT_, Details: TEXT_FORMAT_, Priority: TEXT_FORMAT_, 'Done At': STAMP_FORMAT_, Note: TEXT_FORMAT_, 'Rolled From': TEXT_FORMAT_, 'Project ID': TEXT_FORMAT_, 'Assigned At': STAMP_FORMAT_, 'Told At': STAMP_FORMAT_, 'Seen At': STAMP_FORMAT_ },
   Hours: { ID: TEXT_FORMAT_, Date: DATE_FORMAT_, In: STAMP_FORMAT_, Out: STAMP_FORMAT_, Hours: HOURS_FORMAT_, Note: TEXT_FORMAT_, 'Edited At': STAMP_FORMAT_ },
   Log: { Time: STAMP_FORMAT_, Action: TEXT_FORMAT_, Details: TEXT_FORMAT_ },
   Settings: { Value: TEXT_FORMAT_ },
@@ -90,7 +90,7 @@ var COLUMN_WIDTHS_ = {
   'One-Offs': { ID: 110, Added: 150, 'Added By': 90, Task: 280, Details: 320, Priority: 70, Minutes: 70, 'Week Of': 90, Day: 60, Who: 140, Status: 70, 'Done By': 90, 'Done At': 150 },
   Availability: { 'Week Of': 90, Name: 110, 'Submitted At': 150, Late: 60, None: 60, 'Hours Wanted': 90, Slots: 240, Readable: 280, Notes: 280 },
   'Time Off': { ID: 110, Name: 110, From: 90, To: 90, Note: 260, 'Added At': 150, Status: 80 },
-  Schedule: { ID: 220, 'Week Of': 90, Date: 90, Day: 50, Name: 110, 'Task ID': 60, 'One-Off ID': 110, Task: 280, Details: 320, Priority: 70, Minutes: 60, Source: 70, Status: 70, 'Done At': 150, 'Done By': 90, Note: 240, 'Rolled From': 90, 'Project ID': 110 },
+  Schedule: { ID: 220, 'Week Of': 90, Date: 90, Day: 50, Name: 110, 'Task ID': 60, 'One-Off ID': 110, Task: 280, Details: 320, Priority: 70, Minutes: 60, Source: 70, Status: 70, 'Done At': 150, 'Done By': 90, Note: 240, 'Rolled From': 90, 'Project ID': 110, 'Assigned By': 90, 'Assigned To': 90, 'Assigned At': 150, 'Told At': 150, 'Seen At': 150 },
   Hours: { ID: 110, Date: 90, Name: 110, In: 150, Out: 150, Hours: 60, Source: 70, Flag: 70, Note: 260, 'Edited By': 90, 'Edited At': 150 },
   Log: { Time: 150, Who: 110, Action: 130, Details: 520 },
   Settings: { Key: 160, Value: 300, Notes: 480 },
@@ -136,6 +136,8 @@ var OPEN_SHIFT_MAX_HOURS_ = 12; // an open entry from an earlier day counts as o
 var LONG_SHIFT_EXTRA_MIN_ = 120; // logged this far past what was scheduled, Manage > Hours points it out...
 var LONG_SHIFT_UNSCHEDULED_MIN_ = 480; // ...and this long on a day with nothing scheduled
 
+var ASSIGN_EMAIL_WAIT_MS_ = 5 * 60 * 1000; // after the last task a manager hands out, so several in a row make one email each
+var ASSIGN_EMAIL_KEEP_MS_ = 24 * 60 * 60 * 1000; // a person we couldn't email gets tried again for a day, then not
 var ALERTS_PER_HOUR_ = 5; // manager alerts about one person, so a script hammering the web app can't use up the mail quota
 var MANAGER_MAX_TRIES_ = 8;
 var MANAGER_LOCK_SECONDS_ = 15 * 60;
@@ -154,6 +156,7 @@ var PROP_NIGHTLY_ = 'RUN_NIGHT'; // the date of the last nightly run
 var LATE_TABS_ = { Projects: 'PROJECTS_TAB', Supplies: 'SUPPLIES_TAB' };
 var SUPPLY_KINDS_ = ['Cleaning', 'Retail', 'Other'];
 var SUPPLIES_EMAIL_NOTE_ = 'Who gets an email when someone says supplies are out or running low. Blank sends none.';
+var PROP_ASSIGNED_ = 'ASSIGN_EMAILS'; // when a manager last put a task on someone's list, until those emails have gone out
 var PROP_MONTHLY_ = 'RUN_MONTH'; // the month, as 2026-11, whose first-of-the-month email has gone out
 
 var SOURCE_TAB_ = 'employees and rankings';

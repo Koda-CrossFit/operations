@@ -891,6 +891,11 @@ function supplies_() {
   });
 }
 
+/** Whether a manager put this on the list of the person who has it now. Matching, a claim or the nightly moving it on to someone else ends that. */
+function assignedNow_(row) {
+  return !!row.assignedBy && !!row.name && row.assignedTo === row.name;
+}
+
 /** The Projects tab, top priority first: lowest Order, then the order of the rows. Nothing at all on a sheet without the tab yet. */
 function projects_() {
   if (!tabReady_(TABS_.PROJECTS)) return [];
@@ -1044,6 +1049,11 @@ function scheduleRowsAll_() {
           note: text_(row['Note']),
           rolledFrom: row['Rolled From'],
           projectId: text_(row['Project ID']),
+          assignedBy: text_(row['Assigned By']),
+          assignedTo: text_(row['Assigned To']),
+          assignedAt: toDate_(row['Assigned At']),
+          toldAt: toDate_(row['Told At']),
+          seenAt: toDate_(row['Seen At']),
           _row: row._row,
         };
       })

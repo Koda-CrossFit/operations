@@ -49,6 +49,9 @@ function dueJobs_(info, markers) {
       },
     });
   }
+  if (markers[PROP_ASSIGNED_] && info.now.getTime() - Number(markers[PROP_ASSIGNED_]) >= ASSIGN_EMAIL_WAIT_MS_) {
+    jobs.push({ name: 'assigned emails', run: assignedEmails_ });
+  }
   var weekOf = nextMonday_(info.date);
   if (!markers[weekMarker_(weekOf, 'DONE')] && pastDeadline_(weekOf, info)) {
     jobs.push({
@@ -281,6 +284,42 @@ function nightlyRoll_() {
   }
 
   flagMissingClockOuts_(info);
+}
+
+/**
+ * One email to each person for everything managers have put on their list since the last one, from today on.
+ * Runs a few minutes after the last one was handed out. A person whose email fails is tried again next time.
+ */
+function assignedEmails_() {
+  var info = nowInfo_();
+  var byName = Object.create(null);
+  var order = [];
+  scheduleRows_().forEach(function (row) {
+    if (!assignedNow_(row) || row.toldAt || row.status !== 'open' || row.date < info.date) return;
+    if (row.assignedAt && info.now.getTime() - row.assignedAt.getTime() > ASSIGN_EMAIL_KEEP_MS_) return;
+    if (!byName[row.name]) {
+      byName[row.name] = [];
+      order.push(row.name);
+    }
+    byName[row.name].push(row);
+  });
+  var failed = false;
+  order.forEach(function (name) {
+    var person = personNamed_(name);
+    if (!person) return;
+    try {
+      mailAssigned_(person, byName[name]);
+    } catch (err) {
+      failed = true;
+      console.error('Assigned email to ' + name + ' failed: ' + ((err && err.stack) || err));
+      log_('system', 'email failed', 'assigned email to ' + name + ': ' + ((err && err.message) || err));
+      return;
+    }
+    byName[name].forEach(function (row) {
+      updateRow_(TABS_.SCHEDULE, row._row, { 'Told At': info.now });
+    });
+  });
+  if (!failed) PropertiesService.getScriptProperties().deleteProperty(PROP_ASSIGNED_);
 }
 
 function staysPut_(row) {

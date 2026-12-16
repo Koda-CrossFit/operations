@@ -1690,6 +1690,49 @@ const SCENES = {
   },
 
   /* A missed task that got done after all: a manager checks it off. */
+  async assigned(page) {
+    // A manager gives someone two tasks: they're marked New on Today and Schedule until Got it, and one email follows.
+    await page.viewport(390, 844, true);
+    await page.resetWorld();
+    const board = await api({ action: 'mgrBoard', code: CODE, weekOf: '2026-11-09' });
+    const spare = [];
+    board.days.forEach((day) => day.groups.concat([{ name: '', tasks: day.uncovered }]).forEach((group) => group.tasks.forEach((task) => {
+      if (day.date >= '2026-11-10' && group.name !== 'Ana' && !task.done && task.kind === 'recurring') spare.push(task);
+    })));
+    check(spare.length >= 2, 'two tasks to hand out');
+    const [today, thursday] = spare;
+    check((await api({ action: 'mgrAssign', code: CODE, by: 'Max', id: today.id, name: 'Ana', date: '2026-11-10' })).ok, 'the first goes to Ana for today');
+    check((await api({ action: 'mgrAssign', code: CODE, by: 'Max', id: thursday.id, name: 'Ana', date: '2026-11-12' })).ok, 'the second for Thursday');
+
+    await page.clearSite();
+    await page.goto('/?me=Ana');
+    await page.waitFor('.new-card');
+    check(await page.eval(`document.querySelector('.new-card').innerText.includes('From Max')`), 'the card says who gave it');
+    check(await page.eval(`(() => { const items = [...document.querySelectorAll('.new-list li')].map((li) => li.innerText); return items.length === 2 && items[0].includes('Today') && items[1].includes('Thu, Nov 12'); })()`), 'both are on the card, soonest first, with their day');
+    check(await page.eval(`[...document.querySelectorAll('.task')].some((task) => task.innerText.includes(${JSON.stringify(today.title)}) && task.innerText.includes('New') && task.innerText.includes('From Max'))`), "today's is marked New on the list too");
+    await page.shot('phone-today-new-tasks');
+    await page.noSideScroll('today, new tasks');
+    await page.click('.tab[data-tab=schedule]');
+    await page.waitFor('.day');
+    check(await page.eval(`[...document.querySelectorAll('.day-head')].some((head) => head.innerText.includes('Thursday') && head.innerText.includes('New'))`), "Thursday says New on Schedule");
+    await page.shot('phone-schedule-new');
+
+    await page.click('.tab[data-tab=today]');
+    await page.waitFor('.new-card');
+    await page.click('[data-act=seen-new]');
+    for (let i = 0; i < 60 && (await page.eval(`!!document.querySelector('.new-card')`)); i++) await sleep(60);
+    check(!(await page.eval(`!!document.querySelector('.new-card')`)), 'Got it clears the card');
+    check(await page.eval(`[...document.querySelectorAll('.task')].some((task) => task.innerText.includes(${JSON.stringify(today.title)}) && task.innerText.includes('From Max') && !task.innerText.includes('New'))`), 'after Got it, it still says who gave it, without New');
+    await sleep(1200);
+    check((await boot('Ana')).assigned.length === 0, 'the server knows it was seen');
+
+    await setTime('2026-11-10T09:20:00-07:00');
+    await fetch(`${SITE}/dev/tick`);
+    const emails = await (await fetch(`${SITE}/dev/emails`)).text();
+    check(emails.includes('Max gave you 2 tasks'), 'one email covers both');
+    await page.resetWorld();
+  },
+
   async supplies(page) {
     // Every clock-out asks about supplies. "No" just closes; "Yes" sends it to the managers' Overview.
     await page.viewport(390, 844, true);

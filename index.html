@@ -200,6 +200,15 @@ svg{display:block;flex:none}
 }
 .chip-quiet{background:var(--soft);color:var(--muted);font-weight:500}
 .chip-danger{background:#FEF3F2;color:var(--danger)}
+.chip-new{background:var(--koda);color:#fff}
+.new-card{margin-bottom:16px;padding:16px;border-color:var(--koda);background:var(--tint)}
+.new-head{display:flex;align-items:center;gap:10px}
+.new-head .h2{margin:0}
+.new-list{list-style:none;margin:10px 0 0;padding:0}
+.new-list li{padding:10px 0;border-top:1px solid rgba(22,50,79,.14)}
+.new-title{display:block;font-size:17px;line-height:1.3;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.new-meta{display:block;margin-top:2px;font-size:15px;line-height:1.4;color:var(--text)}
+.new-card .btn{width:auto;margin-top:12px}
 .chip-wrap{white-space:normal;min-width:0;border-radius:12px}
 .quiet-note{margin-bottom:14px;padding:10px 14px;border-radius:12px;background:var(--soft);color:var(--muted);font-size:15px}
 
@@ -1359,6 +1368,11 @@ function applyWrite(view, item) {
         task.done = !!body.done;
         task.doneAt = body.done ? task.doneAt || item.label || '' : '';
       });
+      if (body.done) view.assigned = (view.assigned || []).filter((one) => one.id !== body.id);
+      break;
+    case 'tasksSeen':
+      (body.ids || []).forEach((id) => eachTask(view, id, (task) => { task.fresh = false; }));
+      view.assigned = (view.assigned || []).filter((one) => (body.ids || []).indexOf(one.id) < 0);
       break;
     case 'taskNote':
       eachTask(view, body.id, (task) => { task.note = body.note; });
@@ -2306,7 +2320,7 @@ function viewTaskRow(task) {
   const notes = form('note');
   const draft = notes[task.id] !== undefined ? notes[task.id] : task.note || '';
   const noteMark = !task.note && !open;
-  const hasMeta = (task.top && !task.done) || (task.done && task.doneAt) || task.rolled || noteMark || task.kind === 'project';
+  const hasMeta = (task.top && !task.done) || (task.done && task.doneAt) || task.rolled || noteMark || task.kind === 'project' || task.by;
   return html`
     <li class="task${task.done ? ' done' : ''}" data-key="task:${task.id}">
       <button type="button" class="check" role="checkbox" aria-checked="${task.done ? 'true' : 'false'}" aria-label="${task.title}" data-act="toggle" data-id="${task.id}">
@@ -2318,6 +2332,8 @@ function viewTaskRow(task) {
         ${hasMeta
           ? html`
             <span class="task-meta">
+              ${task.fresh && !task.done ? html`<span class="chip chip-new">New</span>` : ''}
+              ${task.by ? html`<span>From ${firstName(task.by)}</span>` : ''}
               ${task.top && !task.done ? html`<span class="chip">Top priority</span>` : ''}
               ${task.kind === 'project' ? html`<span class="chip chip-quiet">Project</span>` : ''}
               ${task.done && task.doneAt ? html`<span>Done ${task.doneAt}</span>` : ''}
@@ -2412,6 +2428,7 @@ function viewToday() {
       <p class="hello-date">${view.now.label}</p>
       <h1 class="title">Hi, ${firstName(view.me.name)}</h1>
     </div>
+    ${viewNewCard(view)}
     ${viewStaleCard(view)}
     ${viewClockCard(view, { small: !tasks.length })}
     ${viewHomeCard()}
@@ -2440,6 +2457,28 @@ function viewToday() {
       : viewNothingToday(view)}
     ${viewOpenTasks(view)}
     ${viewExtras(view)}`;
+}
+/* What a manager has put on this person's list that they haven't said they've seen. */
+function viewNewCard(view) {
+  const items = view.assigned || [];
+  if (!items.length) return '';
+  const givers = items.map((item) => item.by).filter((name, index, all) => all.indexOf(name) === index);
+  const dayText = (item) => (item.date === view.now.date ? 'Today' : item.dayLabel);
+  return html`
+    <section class="card new-card" aria-label="New for you">
+      <div class="new-head">
+        <span class="chip chip-new">New</span>
+        <h2 class="h2">${givers.length === 1 ? 'From ' + firstName(givers[0]) : 'New for you'}</h2>
+      </div>
+      <ul class="new-list">
+        ${items.map((item) => html`
+          <li data-key="new:${item.id}">
+            <span class="new-title">${item.title}</span>
+            <span class="new-meta">${dayText(item)}${givers.length > 1 ? ' · from ' + firstName(item.by) : ''}</span>
+          </li>`)}
+      </ul>
+      <button type="button" class="btn btn-primary btn-sm" data-act="seen-new">Got it</button>
+    </section>`;
 }
 function viewHomeCard() {
   const kind = phoneKind();
@@ -2510,7 +2549,7 @@ function viewDay(day, view) {
       <button type="button" class="day-head" aria-expanded="${open ? 'true' : 'false'}" data-act="day-toggle" data-date="${day.date}">
         <span class="day-tile"><span>${MONTHS[Number(day.date.slice(5, 7)) - 1]}</span><b>${Number(day.date.slice(8))}</b></span>
         <span class="day-info">
-          <span class="day-name">${DAY_LONG[parts[0]] || day.label}${isToday ? html`<span class="chip">Today</span>` : ''}${day.off ? html`<span class="chip">Out of town</span>` : ''}</span>
+          <span class="day-name">${DAY_LONG[parts[0]] || day.label}${isToday ? html`<span class="chip">Today</span>` : ''}${day.off ? html`<span class="chip">Out of town</span>` : ''}${day.tasks.some((task) => task.fresh && !task.done) ? html`<span class="chip chip-new">New</span>` : ''}</span>
           <span class="day-sub"><span>${sub}</span></span>
         </span>
         ${I.chevron}
@@ -4844,6 +4883,11 @@ const A = {
     }
     S.busy[key] = false;
     render();
+  },
+  'seen-new'() {
+    const ids = (S.view.assigned || []).map((item) => item.id);
+    if (!ids.length) return;
+    Q.add('tasksSeen', { name: S.me, ids });
   },
   'pj-take'(el) {
     if (tooSoon('pjTake:' + el.dataset.id, 800)) return;

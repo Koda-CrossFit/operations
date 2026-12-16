@@ -1445,7 +1445,7 @@ test('taskClaim: only an uncovered row dated today, and nobody can take it twice
   assert.deepStrictEqual(boot.today.tasks, []);
 
   const claimed = ok(gas.post({ action: 'taskClaim', name: 'Cora', id }));
-  deepKeys(claimed.task, ['id', 'title', 'details', 'priority', 'top', 'done', 'doneAt', 'note', 'date', 'kind', 'rolled'], 'task');
+  deepKeys(claimed.task, TASK_KEYS, 'task');
   assert.strictEqual(claimed.task.id, id);
   const row = rowById(gas, id);
   assert.deepStrictEqual([row.Name, row.Source], ['Cora', 'manual']);
@@ -2419,7 +2419,7 @@ test('mgrOverview: needs the right code, and changes nothing', () => {
 
 /* ------------------------------------------------------------------- boot shape ---- */
 
-const TASK_KEYS = ['id', 'title', 'details', 'priority', 'top', 'done', 'doneAt', 'note', 'date', 'kind', 'rolled'];
+const TASK_KEYS = ['id', 'title', 'details', 'priority', 'top', 'done', 'doneAt', 'note', 'date', 'kind', 'rolled', 'by', 'fresh'];
 const ENTRY_KEYS = ['id', 'date', 'dayLabel', 'in', 'out', 'hours', 'flag', 'note'];
 
 function checkWeek(week, label) {
@@ -2436,7 +2436,8 @@ function checkWeek(week, label) {
 }
 
 function checkBootShape(boot) {
-  deepKeys(boot, ['ok', 'now', 'me', 'today', 'clock', 'week', 'availability', 'timeOff', 'hours', 'projects'], 'boot');
+  deepKeys(boot, ['ok', 'now', 'me', 'today', 'clock', 'week', 'availability', 'timeOff', 'hours', 'projects', 'assigned'], 'boot');
+  boot.assigned.forEach((item) => deepKeys(item, ['id', 'title', 'date', 'dayLabel', 'by'], 'assigned'));
   boot.projects.forEach((project) => deepKeys(project, ['id', 'title', 'details', 'forYou', 'takenBy', 'mine', 'lastWorked'], 'project'));
   deepKeys(boot.now, ['iso', 'date', 'day', 'label', 'hour', 'minute'], 'now');
   deepKeys(boot.me, ['name', 'type', 'setDays', 'manager'], 'me');
@@ -2487,6 +2488,8 @@ test('boot shape matches section 8 exactly, with values in the documented forms'
     date: MON,
     kind: 'recurring',
     rolled: false,
+    by: '',
+    fresh: false,
   });
 
   assert.strictEqual(boot.clock.status, 'in');
@@ -4118,9 +4121,9 @@ test('adminEnsureTabs: a sheet made before Projects keeps working, then gets the
   assert.ok(gas.state.batchRanges.slice(-1)[0].every((range) => !/Projects/.test(range)), 'and the batch never asks for the missing tab');
 
   refused(gas.post({ action: 'adminEnsureTabs', code: 'wrong' }), /manager code/);
-  assert.deepStrictEqual(ok(gas.post({ action: 'adminEnsureTabs', code: CODE })).added, ['Projects', 'Schedule: Project ID']);
+  assert.deepStrictEqual(ok(gas.post({ action: 'adminEnsureTabs', code: CODE })).added, ['Projects', 'Schedule: Project ID, Assigned By, Assigned To, Assigned At, Told At, Seen At']);
   assert.ok(book.getSheetByName('Projects'));
-  assert.strictEqual(schedule.getDataRange().getValues()[0].slice(-1)[0], 'Project ID');
+  assert.ok(schedule.getDataRange().getValues()[0].includes('Project ID'));
   assert.deepStrictEqual(ok(gas.post({ action: 'adminEnsureTabs', code: CODE })).added, [], 'running it again adds nothing');
   const shelves = addProject(gas, { title: 'Organize the red shelving' });
   ok(gas.post({ action: 'projectTake', name: 'Ben', id: shelves.id }));
@@ -4210,4 +4213,119 @@ test('supplies: each new report emails Settings.supplies_email, and only that ad
   setSetting(gas, 'supplies_email', 'supplies@example.com');
   ok(gas.post({ action: 'suppliesReport', name: 'Cora', text: 'Spray bottles' }));
   assert.deepStrictEqual([sent()[2].to, sent()[2].subject], ['test@example.com', '[TEST to Supplies email] Running low: Spray bottles'], 'test mode sends it to test_email');
+});
+
+/* ------------------------------------------------- tasks a manager hands out ---- */
+
+const gaveMail = (gas) => gas.state.mail.filter((mail) => / gave you /.test(mail.subject));
+const emailOf = (gas, name) => gas.rows('Staff').find((row) => row.Name === name).Email;
+const openRowsFor = (gas, name) => gas.rows('Schedule').filter((row) => row.Status === 'open' && row.Name === name && row.Date >= WED);
+
+test('assigned tasks: one email a few minutes after the last one, and a New mark until the person says they saw it', () => {
+  const gas = built();
+  setSetting(gas, 'live', 'TRUE');
+  gas.setNow(at(TUE, '10:00'));
+  const [first, second, third] = openRowsFor(gas, 'Cora');
+  assert.ok(third, 'Cora has at least three open tasks from Wednesday on');
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Max', id: first.ID, name: 'Ben', date: THU }));
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Max', id: second.ID, name: 'Ben', date: THU }));
+  assert.strictEqual(gaveMail(gas).length, 0, 'nothing goes out the moment it is assigned');
+
+  const boot = ok(gas.get({ action: 'boot', name: 'Ben' }));
+  assert.deepStrictEqual(boot.assigned.map((item) => [item.id, item.date, item.dayLabel, item.by]).sort(), [[first.ID, THU, 'Thu, Nov 12', 'Max'], [second.ID, THU, 'Thu, Nov 12', 'Max']].sort());
+  const thursday = boot.week.thisWeek.days.find((day) => day.date === THU);
+  const fresh = thursday.tasks.filter((task) => task.fresh);
+  assert.deepStrictEqual(fresh.map((task) => [task.id, task.by]).sort(), [[first.ID, 'Max'], [second.ID, 'Max']].sort(), 'marked New, from Max');
+  assert.ok(thursday.tasks.filter((task) => !task.fresh).every((task) => task.by === ''), "what matching gave him isn't");
+
+  gas.setNow(at(TUE, '10:03'));
+  gas.tick();
+  assert.strictEqual(gaveMail(gas).length, 0, 'not yet, in case more are coming');
+  gas.setNow(at(TUE, '10:06'));
+  assert.deepStrictEqual(gas.tick().failed, []);
+  const sent = gaveMail(gas);
+  assert.strictEqual(sent.length, 1, 'one email for both');
+  assert.strictEqual(sent[0].to, emailOf(gas, 'Ben'));
+  assert.strictEqual(sent[0].subject, 'Max gave you 2 tasks');
+  [first.Task, second.Task, 'Thu, Nov 12', 'Max put these on your list'].forEach((text) => assert.ok(sent[0].htmlBody.includes(text), text));
+  assert.ok(!gaveMail(gas).some((mail) => mail.to === emailOf(gas, 'Cora')), "Cora, who lost them, isn't emailed");
+  gas.setNow(at(TUE, '10:30'));
+  gas.tick();
+  assert.strictEqual(gaveMail(gas).length, 1, 'never twice');
+
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Mia', id: third.ID, name: 'Ben', date: THU }));
+  gas.setNow(at(TUE, '10:36'));
+  gas.tick();
+  assert.strictEqual(gaveMail(gas)[1].subject, 'Mia gave you a task for Thu, Nov 12: ' + third.Task, 'a later one gets its own email');
+
+  ok(gas.post({ action: 'tasksSeen', name: 'Ben', ids: [first.ID, second.ID] }));
+  const after = ok(gas.get({ action: 'boot', name: 'Ben' }));
+  assert.deepStrictEqual(after.assigned.map((item) => item.id), [third.ID], 'the ones seen leave the list');
+  const seen = after.week.thisWeek.days.find((day) => day.date === THU).tasks.find((task) => task.id === first.ID);
+  assert.deepStrictEqual([seen.fresh, seen.by], [false, 'Max'], 'and stop being New, though it still says who gave it');
+  ok(gas.post({ action: 'tasksSeen', name: 'Cora', ids: [third.ID] }), "someone else's doesn't count");
+  assert.strictEqual(ok(gas.get({ action: 'boot', name: 'Ben' })).assigned.length, 1);
+  ok(gas.post({ action: 'taskToggle', name: 'Ben', id: third.ID, done: true }));
+  assert.strictEqual(ok(gas.get({ action: 'boot', name: 'Ben' })).assigned.length, 0, 'done is not New either');
+});
+
+test('assigned tasks: moved on before the email, or handed to yourself', () => {
+  const gas = built();
+  setSetting(gas, 'live', 'TRUE');
+  gas.setNow(at(TUE, '10:00'));
+  const [first, second] = openRowsFor(gas, 'Ana');
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Max', id: first.ID, name: 'Ben', date: THU }));
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Max', id: first.ID, name: 'Cora', date: FRI }));
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Max', id: second.ID, name: 'Max', date: THU }));
+  gas.setNow(at(TUE, '10:10'));
+  assert.deepStrictEqual(gas.tick().failed, []);
+  assert.deepStrictEqual(gaveMail(gas).map((mail) => [mail.to, mail.subject]), [[emailOf(gas, 'Cora'), 'Max gave you a task for Fri, Nov 13: ' + first.Task]], 'only whoever has it in the end, and never yourself');
+  assert.strictEqual(ok(gas.get({ action: 'boot', name: 'Max' })).assigned.length, 0);
+  assert.strictEqual(ok(gas.get({ action: 'boot', name: 'Ben' })).assigned.length, 0);
+
+  // The same person on a new day is worth telling them about.
+  ok(gas.post({ action: 'tasksSeen', name: 'Cora', ids: [first.ID] }));
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Mia', id: first.ID, name: 'Cora', date: SAT }));
+  assert.deepStrictEqual(ok(gas.get({ action: 'boot', name: 'Cora' })).assigned.map((item) => [item.date, item.by]), [[SAT, 'Mia']], 'New again');
+  gas.setNow(at(TUE, '10:20'));
+  gas.tick();
+  assert.strictEqual(gaveMail(gas)[1].subject, 'Mia gave you a task for Sat, Nov 14: ' + first.Task);
+  // Re-assigning it exactly as it was changes nothing.
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Mia', id: first.ID, name: 'Cora', date: SAT }));
+  gas.setNow(at(TUE, '10:30'));
+  gas.tick();
+  assert.strictEqual(gaveMail(gas).length, 2);
+});
+
+test('assigned tasks: a one-off set aside for someone counts, one for anyone does not, and an A one isn\'t emailed twice', () => {
+  const gas = built();
+  setSetting(gas, 'live', 'TRUE');
+  gas.setNow(at(TUE, '10:00'));
+  const forBen = ok(gas.post({ action: 'mgrOneOffAdd', code: CODE, by: 'Max', title: 'Oil the rowers', weekOf: MON, day: 'Thu', who: ['Ben'], minutes: 15 }));
+  assert.strictEqual(forBen.placed.name, 'Ben');
+  ok(gas.post({ action: 'mgrOneOffAdd', code: CODE, by: 'Max', title: 'Dust the trophies', weekOf: MON, minutes: 15 }));
+  const urgent = ok(gas.post({ action: 'mgrOneOffAdd', code: CODE, by: 'Max', title: 'Fix the front door', priority: 'A', weekOf: MON, day: 'Thu', who: ['Ben'], minutes: 15 }));
+  assert.strictEqual(urgent.placed.name, 'Ben');
+  const now = gas.state.mail.filter((mail) => /Fix the front door/.test(mail.subject));
+  assert.strictEqual(now.length, 1, 'an A one-off still goes out right away');
+  gas.setNow(at(TUE, '10:06'));
+  assert.deepStrictEqual(gas.tick().failed, []);
+  assert.deepStrictEqual(gaveMail(gas).map((mail) => [mail.to, mail.subject]), [[emailOf(gas, 'Ben'), 'Max gave you a task for Thu, Nov 12: Oil the rowers']], 'and the rest follow, without repeating it');
+  assert.deepStrictEqual(ok(gas.get({ action: 'boot', name: 'Ben' })).assigned.map((item) => item.title).sort(), ['Fix the front door', 'Oil the rowers'], 'both are New on his list');
+});
+
+test('assigned tasks: in test mode the email goes to test_email, and with no address it is dropped, not retried', () => {
+  const gas = built();
+  gas.setNow(at(TUE, '10:00'));
+  const [first, second] = openRowsFor(gas, 'Cora');
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Max', id: first.ID, name: 'Ben', date: THU }));
+  gas.setNow(at(TUE, '10:06'));
+  gas.tick();
+  assert.deepStrictEqual(gaveMail(gas).map((mail) => [mail.to, mail.subject]), [['test@example.com', '[TEST to Ben] Max gave you a task for Thu, Nov 12: ' + first.Task]]);
+  setSetting(gas, 'test_email', '');
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Max', id: second.ID, name: 'Ben', date: THU }));
+  gas.setNow(at(TUE, '10:12'));
+  assert.deepStrictEqual(gas.tick().failed, []);
+  assert.strictEqual(gas.state.properties.get('ASSIGN_EMAILS'), undefined, 'nothing left to send');
+  assert.strictEqual(gaveMail(gas).length, 1);
 });

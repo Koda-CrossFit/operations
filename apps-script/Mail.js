@@ -301,6 +301,50 @@ function mailNewTasks_(person, changes) {
   return sendMail_(person.email, person.name, subject, html);
 }
 
+/** What one or more managers put on this person's list since their last email, soonest first. */
+function mailAssigned_(person, rows) {
+  var info = nowInfo_();
+  var when = function (date) {
+    return date === info.date ? 'today' : dayLabel_(date);
+  };
+  var sorted = sortRows_(rows).sort(function (a, b) {
+    return compareText_(a.date, b.date);
+  });
+  var givers = sorted
+    .map(function (row) {
+      return firstName_(row.assignedBy);
+    })
+    .filter(function (name, index, all) {
+      return all.indexOf(name) === index;
+    });
+  var who = givers.length > 1 ? givers.slice(0, -1).join(', ') + ' and ' + givers[givers.length - 1] : givers[0];
+  var first = sorted[0];
+  var subject = sorted.length === 1 ? who + ' gave you a task for ' + when(first.date) + ': ' + first.title : who + ' gave you ' + sorted.length + ' tasks';
+  var items = sorted
+    .map(function (row) {
+      var day = when(row.date);
+      return (
+        '<li style="margin:0 0 8px"><b>' +
+        esc_(day.charAt(0).toUpperCase() + day.slice(1)) +
+        ':</b> ' +
+        esc_(row.title) +
+        (row.details ? '<br><span style="color:#5F6B7A">' + esc_(row.details) + '</span>' : '') +
+        '</li>'
+      );
+    })
+    .join('');
+  var intro = 'Hi ' + firstName_(person.name) + ', ' + who + ' put ' + (sorted.length === 1 ? 'this' : 'these') + ' on your list:';
+  var allToday = sorted.every(function (row) {
+    return row.date === info.date;
+  });
+  var nextWeek = sorted.every(function (row) {
+    return row.weekOf > info.monday;
+  });
+  var link = allToday ? siteLink_(person.name, 'today') : siteLink_(person.name, 'schedule', nextWeek ? first.weekOf : '');
+  var html = mailPage_(para_(intro) + '<ul style="margin:0 0 14px;padding-left:20px">' + items + '</ul>' + para_((sorted.length === 1 ? "It's" : "They're") + ' marked New on the site until you tap Got it.'), { label: 'Open ' + APP_NAME_, url: link });
+  return sendMail_(person.email, person.name, subject, html);
+}
+
 function mailNothingThisWeek_(person, weekOf) {
   var html = mailPage_(para_('Hi ' + firstName_(person.name) + ", there's nothing on your list for the week of " + monthDay_(weekOf) + ', but thanks for sending your availability.'));
   return sendMail_(person.email, person.name, scheduleSubject_(weekOf), html);

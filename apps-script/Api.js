@@ -63,6 +63,7 @@ function actionTable_() {
     projectTake: { run: apiProjectTake_, write: true },
     projectBack: { run: apiProjectBack_, write: true },
     suppliesReport: { run: apiSuppliesReport_, write: true },
+    tasksSeen: { run: apiTasksSeen_, write: true },
     clockIn: { run: apiClockIn_, write: true },
     clockOut: { run: apiClockOut_, write: true },
     clockFix: { run: apiClockFix_, write: true },
@@ -177,7 +178,12 @@ function emailNewAOneOffs_(before, self) {
     var went = bestEffort_('new task email to ' + name, function () {
       return mailNewTasks_(person, byName[name]);
     });
-    if (went) sent.push(name);
+    if (!went) return;
+    sent.push(name);
+    var now = Now_();
+    byName[name].forEach(function (change) {
+      if (assignedNow_(change.row)) updateRow_(TABS_.SCHEDULE, change.row._row, { 'Told At': now });
+    });
   });
   return sent;
 }
@@ -341,6 +347,9 @@ function taskView_(row) {
     rolled: !!row.rolledFrom,
   };
   if (row.projectId) view.projectId = row.projectId;
+  var given = assignedNow_(row);
+  view.by = given ? row.assignedBy : ''; // the manager who put it on this person's list, if one did
+  view.fresh = given && !row.seenAt && row.status === 'open'; // they haven't said they've seen it
   var item = row.oneOffId ? oneOffNamed_(row.oneOffId) : null;
   if (item && row.minutes < item.minutes) view.partial = true;
   return view;
@@ -493,6 +502,33 @@ function todayView_(person, info) {
   };
 }
 
+/** What a manager put on this person's list from today on that they haven't said they've seen, soonest first. */
+function newlyAssigned_(person, info) {
+  return sortRows_(
+    scheduleRows_().filter(function (row) {
+      return row.name === person.name && row.status === 'open' && row.date >= info.date && assignedNow_(row) && !row.seenAt;
+    })
+  )
+    .sort(function (a, b) {
+      return compareText_(a.date, b.date);
+    })
+    .map(function (row) {
+      return { id: row.id, title: row.title, date: row.date, dayLabel: dayLabel_(row.date), by: row.assignedBy };
+    });
+}
+
+/** The person says they've seen these, so they stop being marked New. */
+function apiTasksSeen_(req) {
+  var person = requireStaff_(req.name);
+  var ids = parseList_(req.ids);
+  var now = Now_();
+  scheduleRows_().forEach(function (row) {
+    if (ids.indexOf(row.id) < 0 || row.name !== person.name || !assignedNow_(row) || row.seenAt) return;
+    updateRow_(TABS_.SCHEDULE, row._row, { 'Seen At': now });
+  });
+  return {};
+}
+
 /** What this person wrote in for this day, beyond their list. */
 function extrasOf_(name, date) {
   return extraRows_()
@@ -593,6 +629,7 @@ function apiBoot_(req) {
     timeOff: timeOffView_(person, info),
     hours: hoursView_(person, info),
     projects: projectsView_(person, info),
+    assigned: newlyAssigned_(person, info),
   };
 }
 
@@ -1757,6 +1794,7 @@ function apiMgrOneOffAdd_(req) {
     },
   ]);
   var placed = placeOneOff_(id);
+  if (fields.who.length && placed && placed.name) markAssigned_('oneoff|' + id, by, null);
   log_(by, 'one-off added', fields.title + ' (week of ' + fields.weekOf + ')');
   return { id: id, placed: placed, oneOff: oneOffView_(requireOneOff_(id)) };
 }
@@ -1785,6 +1823,7 @@ function apiMgrOneOffEdit_(req) {
   });
 
   var row = rowOfOneOff_(item.id);
+  var had = row ? { name: row.name, date: row.date } : null;
   var hasOpenRow = row && row.status === 'open';
   if (hasOpenRow) {
     var cells = { Task: fields.title, Details: fields.details, Priority: fields.priority };
@@ -1794,6 +1833,7 @@ function apiMgrOneOffEdit_(req) {
   // A new size has to fit all over again, unless a manager put it there by hand.
   var replace = moved || !row || (resized && hasOpenRow && row.source !== 'manual');
   var placed = item.status === 'open' && replace ? placeOneOff_(item.id) : null;
+  if (fields.who.length && placed && placed.name) markAssigned_('oneoff|' + item.id, managerName_(req.by), had);
   log_(managerName_(req.by), 'one-off edited', fields.title);
   return { placed: placed, oneOff: oneOffView_(requireOneOff_(item.id)) };
 }
@@ -2449,6 +2489,7 @@ function apiMgrAssign_(req) {
   }
   updateRow_(TABS_.SCHEDULE, row._row, { Name: person.name, Date: date, Day: dayKey_(date), 'Week Of': mondayOf_(date), Source: 'manual', Status: 'open' });
   moveOneOffsToWeek_([row], mondayOf_(date));
+  markAssigned_(row.id, managerName_(req.by), { name: row.name, date: row.date });
   log_(managerName_(req.by), 'task assigned', row.title + ' to ' + person.name + ' on ' + date);
   return { task: managerTaskView_(requireRow_(row.id)) };
 }
@@ -2469,6 +2510,23 @@ function apiMgrTaskDone_(req) {
   if (item && item.status !== 'deleted') updateRow_(TABS_.ONE_OFFS, item._row, { Status: 'done', 'Done By': who, 'Done At': now });
   log_(by, 'missed task checked off', row.title + ' (' + row.date + (row.name ? ', ' + row.name : '') + ')');
   return { task: managerTaskView_(requireRow_(row.id)) };
+}
+
+/**
+ * A manager just put this on someone's list: they get an email within a few minutes (assignedEmails_), and it's
+ * marked New for them until they say they've seen it. Not their own, and not when they already had it that day.
+ */
+function markAssigned_(rowId, by, had) {
+  var row = scheduleRows_().filter(function (one) {
+    return one.id === rowId;
+  })[0];
+  if (!row || !row.name || row.status !== 'open') return;
+  if (row.name.toLowerCase() === by.toLowerCase()) return;
+  if (had && had.name === row.name && had.date === row.date) return;
+  ensureColumns_(TABS_.SCHEDULE, ['Assigned By', 'Assigned To', 'Assigned At', 'Told At', 'Seen At']);
+  var now = Now_();
+  updateRow_(TABS_.SCHEDULE, row._row, { 'Assigned By': by, 'Assigned To': row.name, 'Assigned At': now, 'Told At': '', 'Seen At': '' });
+  PropertiesService.getScriptProperties().setProperty(PROP_ASSIGNED_, String(now.getTime()));
 }
 
 /** A manager takes a missed task off the schedule: it no longer shows or counts as missed anywhere. It stays on the tab as 'removed', so matching doesn't make it again. */
