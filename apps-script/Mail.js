@@ -310,16 +310,28 @@ function mailAssigned_(person, rows) {
   var sorted = sortRows_(rows).sort(function (a, b) {
     return compareText_(a.date, b.date);
   });
+  var own = function (row) {
+    return row.assignedBy === person.name;
+  };
+  // Everyone else by name, then "you" for what they put on their own list.
   var givers = sorted
+    .filter(function (row) {
+      return !own(row);
+    })
     .map(function (row) {
       return firstName_(row.assignedBy);
     })
     .filter(function (name, index, all) {
       return all.indexOf(name) === index;
     });
+  var others = givers.length;
+  if (sorted.some(own)) givers.push('you');
   var who = givers.length > 1 ? givers.slice(0, -1).join(', ') + ' and ' + givers[givers.length - 1] : givers[0];
   var first = sorted[0];
-  var subject = sorted.length === 1 ? who + ' gave you a task for ' + when(first.date) + ': ' + first.title : who + ' gave you ' + sorted.length + ' tasks';
+  var count = sorted.length;
+  var subject;
+  if (others === givers.length) subject = count === 1 ? who + ' gave you a task for ' + when(first.date) + ': ' + first.title : who + ' gave you ' + count + ' tasks';
+  else subject = count === 1 ? 'On your list for ' + when(first.date) + ': ' + first.title : 'New on your list: ' + count + ' tasks';
   var items = sorted
     .map(function (row) {
       var day = when(row.date);

@@ -2333,7 +2333,7 @@ function viewTaskRow(task) {
           ? html`
             <span class="task-meta">
               ${task.fresh && !task.done ? html`<span class="chip chip-new">New</span>` : ''}
-              ${task.by ? html`<span>From ${firstName(task.by)}</span>` : ''}
+              ${task.by ? html`<span>${task.by === S.me ? 'Added by you' : 'From ' + firstName(task.by)}</span>` : ''}
               ${task.top && !task.done ? html`<span class="chip">Top priority</span>` : ''}
               ${task.kind === 'project' ? html`<span class="chip chip-quiet">Project</span>` : ''}
               ${task.done && task.doneAt ? html`<span>Done ${task.doneAt}</span>` : ''}
@@ -2468,13 +2468,13 @@ function viewNewCard(view) {
     <section class="card new-card" aria-label="New for you">
       <div class="new-head">
         <span class="chip chip-new">New</span>
-        <h2 class="h2">${givers.length === 1 ? 'From ' + firstName(givers[0]) : 'New for you'}</h2>
+        <h2 class="h2">${givers.length === 1 ? (givers[0] === S.me ? 'Added by you' : 'From ' + firstName(givers[0])) : 'New for you'}</h2>
       </div>
       <ul class="new-list">
         ${items.map((item) => html`
           <li data-key="new:${item.id}">
             <span class="new-title">${item.title}</span>
-            <span class="new-meta">${dayText(item)}${givers.length > 1 ? ' · from ' + firstName(item.by) : ''}</span>
+            <span class="new-meta">${dayText(item)}${givers.length > 1 ? (item.by === S.me ? ' · added by you' : ' · from ' + firstName(item.by)) : ''}</span>
           </li>`)}
       </ul>
       <button type="button" class="btn btn-primary btn-sm" data-act="seen-new">Got it</button>

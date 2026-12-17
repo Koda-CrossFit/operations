@@ -2513,15 +2513,14 @@ function apiMgrTaskDone_(req) {
 }
 
 /**
- * A manager just put this on someone's list: they get an email within a few minutes (assignedEmails_), and it's
- * marked New for them until they say they've seen it. Not their own, and not when they already had it that day.
+ * A manager just put this on someone's list, their own included: they get an email within a few minutes
+ * (assignedEmails_), and it's marked New for them until they say they've seen it. Not when they already had it that day.
  */
 function markAssigned_(rowId, by, had) {
   var row = scheduleRows_().filter(function (one) {
     return one.id === rowId;
   })[0];
   if (!row || !row.name || row.status !== 'open') return;
-  if (row.name.toLowerCase() === by.toLowerCase()) return;
   if (had && had.name === row.name && had.date === row.date) return;
   ensureColumns_(TABS_.SCHEDULE, ['Assigned By', 'Assigned To', 'Assigned At', 'Told At', 'Seen At']);
   var now = Now_();

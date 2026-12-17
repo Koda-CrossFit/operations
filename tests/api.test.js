@@ -4269,7 +4269,7 @@ test('assigned tasks: one email a few minutes after the last one, and a New mark
   assert.strictEqual(ok(gas.get({ action: 'boot', name: 'Ben' })).assigned.length, 0, 'done is not New either');
 });
 
-test('assigned tasks: moved on before the email, or handed to yourself', () => {
+test('assigned tasks: moved on before the email, and a manager giving themselves one', () => {
   const gas = built();
   setSetting(gas, 'live', 'TRUE');
   gas.setNow(at(TUE, '10:00'));
@@ -4279,8 +4279,11 @@ test('assigned tasks: moved on before the email, or handed to yourself', () => {
   ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Max', id: second.ID, name: 'Max', date: THU }));
   gas.setNow(at(TUE, '10:10'));
   assert.deepStrictEqual(gas.tick().failed, []);
-  assert.deepStrictEqual(gaveMail(gas).map((mail) => [mail.to, mail.subject]), [[emailOf(gas, 'Cora'), 'Max gave you a task for Fri, Nov 13: ' + first.Task]], 'only whoever has it in the end, and never yourself');
-  assert.strictEqual(ok(gas.get({ action: 'boot', name: 'Max' })).assigned.length, 0);
+  assert.deepStrictEqual(gaveMail(gas).map((mail) => [mail.to, mail.subject]), [[emailOf(gas, 'Cora'), 'Max gave you a task for Fri, Nov 13: ' + first.Task]], 'only whoever has it in the end');
+  const own = gas.state.mail.filter((mail) => /^On your list/.test(mail.subject));
+  assert.deepStrictEqual(own.map((mail) => [mail.to, mail.subject]), [[emailOf(gas, 'Max'), 'On your list for Thu, Nov 12: ' + second.Task]], 'a task you give yourself emails you too, in words that fit');
+  assert.ok(own[0].htmlBody.includes('Hi Max, you put this on your list:'));
+  assert.deepStrictEqual(ok(gas.get({ action: 'boot', name: 'Max' })).assigned.map((item) => [item.title, item.by]), [[second.Task, 'Max']], 'and is marked New for you');
   assert.strictEqual(ok(gas.get({ action: 'boot', name: 'Ben' })).assigned.length, 0);
 
   // The same person on a new day is worth telling them about.
@@ -4295,6 +4298,20 @@ test('assigned tasks: moved on before the email, or handed to yourself', () => {
   gas.setNow(at(TUE, '10:30'));
   gas.tick();
   assert.strictEqual(gaveMail(gas).length, 2);
+});
+
+test('assigned tasks: one email for a task someone else gave you and one you gave yourself', () => {
+  const gas = built();
+  setSetting(gas, 'live', 'TRUE');
+  gas.setNow(at(TUE, '10:00'));
+  const [first, second] = openRowsFor(gas, 'Cora');
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Mia', id: first.ID, name: 'Max', date: WED }));
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Max', id: second.ID, name: 'Max', date: THU }));
+  gas.setNow(at(TUE, '10:06'));
+  gas.tick();
+  const mine = gas.state.mail.filter((mail) => mail.to === emailOf(gas, 'Max') && /on your list/i.test(mail.subject));
+  assert.deepStrictEqual(mine.map((mail) => mail.subject), ['New on your list: 2 tasks']);
+  assert.ok(mine[0].htmlBody.includes('Hi Max, Mia and you put these on your list:'));
 });
 
 test('assigned tasks: a one-off set aside for someone counts, one for anyone does not, and an A one isn\'t emailed twice', () => {
