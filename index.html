@@ -512,6 +512,8 @@ select.input{
 .unc-row{padding:14px 0;border-top:1px solid var(--line)}
 .unc-row:first-of-type{border-top:0}
 .unc-row:last-child{padding-bottom:0}
+.unc-top{display:flex;align-items:flex-start;gap:10px}
+.unc-text{flex:1;min-width:0}
 .unc-title{font-size:17px;line-height:1.3;font-weight:600;color:var(--ink)}
 .unc-pick{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:10px}
 @media (min-width:360px){.unc-pick{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
@@ -545,9 +547,11 @@ select.input{
 .mtask-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;font-size:14px;line-height:1.4;color:var(--muted)}
 .mtask-note{display:flex;gap:6px;margin-top:4px;font-size:14px;line-height:1.4;color:var(--text)}
 .mtask-note svg{width:15px;height:15px;margin-top:2px;color:var(--koda-slate)}
-.mtask .btn{flex:none;width:auto;min-height:44px;padding:6px 12px;font-size:14px;border-radius:10px;border-color:var(--line);color:var(--koda)}
+.mtask .btn,.unc-top .btn{flex:none;width:auto;min-height:44px;padding:6px 12px;font-size:14px;border-radius:10px;border-color:var(--line);color:var(--koda)}
 .mtask-btns{flex:none;display:flex;flex-direction:column;align-items:stretch;gap:6px}
-.mtask .btn-delete{color:var(--danger)}
+@media (min-width:640px){.mtask-btns{flex-direction:row}}
+.mtask .btn-delete,.unc-top .btn-delete{color:var(--muted)} /* red stays for what needs a look: uncovered and missed */
+.mstat.is-missed~.mtask-btns .btn-delete{color:var(--danger)}
 .mmissed{margin-top:4px;padding:10px 0 4px;border-top:1px solid var(--line)}
 .mmissed .mextras-head{padding:0 16px}
 .mmissed .mtasks{padding:0 12px 4px 16px}
@@ -3083,8 +3087,13 @@ function viewUncovered(board, view, onlyDate) {
         const dayValue = pickDate(theirDays, state.date, task.date);
         return html`
           <div class="unc-row" data-key="${key}">
-            <div class="unc-title">${task.title}</div>
-            <div class="muted small">${task.dayLabel} · About ${minutesText(task.minutes)}${task.top ? ' · Top priority' : ''}</div>
+            <div class="unc-top">
+              <div class="unc-text">
+                <div class="unc-title">${task.title}</div>
+                <div class="muted small">${task.dayLabel} · About ${minutesText(task.minutes)}${task.top ? ' · Top priority' : ''}</div>
+              </div>
+              <button type="button" class="btn btn-line btn-delete" data-act="delete-task" data-id="${task.id}" aria-label="Delete ${task.title}, ${task.dayLabel}">Delete</button>
+            </div>
             ${days.length
               ? html`
                 <div class="unc-pick">
@@ -3129,12 +3138,12 @@ function viewMgrTask(task, day, board, view) {
         </div>
         ${task.note ? html`<div class="mtask-note">${I.note}<span>${task.note}</span></div>` : ''}
       </div>
-      ${status === 'missed' || canMove
+      ${status !== 'done'
         ? html`
           <div class="mtask-btns">
             ${status === 'missed' ? html`<button type="button" class="btn btn-line" data-act="mark-done" data-id="${task.id}" aria-label="Mark ${task.title} done">Mark done</button>` : ''}
             ${canMove ? html`<button type="button" class="btn btn-line" data-act="move" data-id="${task.id}" data-date="${day.date}" aria-label="Move ${task.title}">Move</button>` : ''}
-            ${status === 'missed' ? html`<button type="button" class="btn btn-line btn-delete" data-act="delete-missed" data-id="${task.id}" aria-label="Delete ${task.title}">Delete</button>` : ''}
+            <button type="button" class="btn btn-line btn-delete" data-act="delete-task" data-id="${task.id}" aria-label="Delete ${task.title}">Delete</button>
           </div>`
         : ''}
     </li>`;
@@ -3238,7 +3247,7 @@ const PERSON_COLORS = [
   ['#9C36B5', '#F5E9F8'], // grape
   ['#495057', '#EDEFF1'], // gray
 ];
-/* A task on the week board, with whose it was, for the Mark done and Delete confirms. */
+/* A task on the week board, with whose it is, for the Mark done and Delete confirms. */
 function findMgrTask(id) {
   const board = S.mgr.boards[S.mgr.weekOf];
   if (!board) return null;
@@ -3255,6 +3264,12 @@ function findMgrTask(id) {
   found.who = found.name ? firstNameOrFull(found.name, board.staffNames) : '';
   found.whose = (found.who ? found.who + "'s on " : 'nobody on it, ') + found.day.label;
   return found;
+}
+/* What deleting a task that isn't missed does, for the confirm: a repeating one only comes off that day. */
+function deleteMeans(found) {
+  if (found.task.kind === 'project') return "This takes it off " + found.who + "'s list. The project stays on the Projects tab.";
+  if (found.task.kind === 'oneoff') return "It's a one-off, so this takes it off for good.";
+  return 'This only takes it off that day.' + (found.task.kind === 'recurring' ? ' To stop it for good, go to Tasks, then Repeating.' : '');
 }
 /* Everyone the board mentions: the staff list, anyone with work or a note that week who has since left it. */
 function boardNames(board) {
@@ -4480,14 +4495,12 @@ const CONFIRMED = {
     loadBoard(oneOffFormState().weekOf, true);
     return reply;
   },
-  async removeMissed(data) {
+  async removeTask(data) {
     const reply = await apiWrite('mgrTaskRemove', { code: S.code, id: data.id, by: S.me });
-    if (reply.ok === false) {
-      loadBoard(S.mgr.weekOf, true);
-      return reply;
-    }
-    showToast('Deleted.');
     loadBoard(S.mgr.weekOf, true);
+    if (reply.ok === false) return reply;
+    showToast('Deleted.');
+    syncSoon(); // it may have been on their own list
     return reply;
   },
   async markDone(data) {
@@ -4836,14 +4849,15 @@ const A = {
       id: el.dataset.id,
     });
   },
-  'delete-missed'(el) {
+  'delete-task'(el) {
     const found = findMgrTask(el.dataset.id);
     if (!found) return;
+    const missed = found.task.status === 'missed';
     openSheet('confirm', {
-      title: 'Delete this missed task?',
-      body: found.task.title + ', ' + found.whose + ". It comes off the schedule and won't count as missed.",
+      title: missed ? 'Delete this missed task?' : 'Delete this task?',
+      body: found.task.title + ', ' + found.whose + '. ' + (missed ? "It comes off the schedule and won't count as missed." : deleteMeans(found)),
       yes: 'Delete',
-      run: 'removeMissed',
+      run: 'removeTask',
       id: el.dataset.id,
     });
   },

@@ -7,7 +7,7 @@
  *
  * Start `node dev/server.js` first. `node dev/walkthrough.js today offline` runs just those scenes:
  * signin, today, schedule, availability, hours, manage, desktop, narrow, stress, late, idle, links,
- * slow, deadlines, pwa, offline, review.
+ * slow, deadlines, missed, deleting, pwa, offline, review.
  *
  * Talks to Edge over the DevTools protocol with Node's built-in WebSocket. No dependencies.
  */
@@ -2060,9 +2060,9 @@ const SCENES = {
     await page.noSideScroll('daily view, missed tasks');
 
     // Delete one that's still missed.
-    const gone = await page.eval(`(() => { const button = document.querySelector('[data-key="d:${target.date}"] [data-act=delete-missed]'); return button ? button.dataset.id : ''; })()`);
+    const gone = await page.eval(`(() => { const row = Array.from(document.querySelectorAll('[data-key="d:${target.date}"] .mtask')).find((one) => one.querySelector('.mstat.is-missed')); const button = row && row.querySelector('[data-act=delete-task]'); return button ? button.dataset.id : ''; })()`);
     check(!!gone, 'a missed task has Delete');
-    await page.click(`[data-act=delete-missed][data-id="${gone}"]`);
+    await page.click(`[data-act=delete-task][data-id="${gone}"]`);
     await page.waitText('Delete this missed task?');
     check(await page.hasText("It comes off the schedule and won't count as missed."), 'the confirm says what Delete does');
     await page.shot('phone-manage-delete-missed');
@@ -2090,6 +2090,127 @@ const SCENES = {
       render();
       return cell.includes('1 missed') && !cell.includes('2 missed');
     })()`), 'a checked-off task nobody had no longer counts as missed in the week');
+  },
+
+  /* A manager deletes a task someone has, an uncovered one, a one-off and a project. */
+  async deleting(page) {
+    const week = '2026-11-09';
+    const tasksOn = (board, date) => {
+      const day = board.days.find((one) => one.date === date);
+      return day.groups.flatMap((group) => group.tasks.map((task) => Object.assign({ name: group.name }, task))).concat(day.uncovered.map((task) => Object.assign({ name: '' }, task)));
+    };
+    const theBoard = () => api({ action: 'mgrBoard', code: CODE, weekOf: week });
+    const openDaily = async (date) => {
+      await page.goto('/?me=Max&tab=manage'); // it remembers the last part open, so go to Week either way
+      await page.waitFor('.mg-seg');
+      await toWeek(page);
+      await page.click('.wv-seg button', { text: 'Daily view' });
+      await page.click(`.dv-day[data-date="${date}"]`);
+      await page.waitFor(`[data-key="d:${date}"]`);
+    };
+    const buttonFor = (id) => `[data-act=delete-task][data-id="${id}"]`;
+    await page.viewport(390, 844, true);
+    await page.resetWorld();
+    await page.clearSite();
+    await page.eval(`localStorage.setItem('koda-ops.v1.code', '"${CODE}"')`);
+
+    // Every task still to do has Delete, and nothing checked off does.
+    const today = (await boot('Max')).now.date;
+    const start = await theBoard();
+    const mine = tasksOn(start, today).find((task) => task.name && task.status === 'open' && task.kind === 'recurring');
+    check(!!mine, 'someone has a repeating task today');
+    const doneOne = tasksOn(start, today).find((task) => task.name === mine.name && task.id !== mine.id && task.status === 'open');
+    if (doneOne) await api({ action: 'taskToggle', name: doneOne.name, id: doneOne.id, done: true });
+    await openDaily(today);
+    const counts = await page.eval(`(() => {
+      const rows = Array.from(document.querySelectorAll('[data-key="d:${today}"] .mtask'));
+      const has = (row) => !!row.querySelector('[data-act=delete-task]');
+      return { open: rows.filter((row) => !row.classList.contains('done')).length, openWith: rows.filter((row) => !row.classList.contains('done') && has(row)).length, done: rows.filter((row) => row.classList.contains('done')).length, doneWith: rows.filter((row) => row.classList.contains('done') && has(row)).length };
+    })()`);
+    check(counts.open > 0 && counts.openWith === counts.open, `each task still to do has Delete (${counts.openWith} of ${counts.open})`);
+    check(counts.done > 0 && counts.doneWith === 0, `and a checked-off one doesn't (${counts.doneWith} of ${counts.done})`);
+    await page.noSideScroll('delete buttons');
+    await page.shot('phone-manage-delete', { full: true });
+
+    // Changing your mind leaves it alone.
+    await page.click(buttonFor(mine.id));
+    await page.waitText('Delete this task?');
+    check(await page.hasText('This only takes it off that day. To stop it for good, go to Tasks, then Repeating.'), 'a repeating task says it is only that day');
+    check(await page.hasText(mine.title + ', ' + mine.name + "'s on "), 'and whose it is');
+    await page.shot('phone-manage-delete-confirm');
+    await page.click('.sheet .btn', { text: 'Never mind' });
+    await page.gone('Delete this task?');
+    check(tasksOn(await theBoard(), today).some((task) => task.id === mine.id), 'Never mind keeps it');
+
+    // Yes takes it off the week, and off that person's own list.
+    await page.click(buttonFor(mine.id));
+    await page.waitText('Delete this task?');
+    await page.click('.sheet .btn', { text: 'Delete' });
+    await page.waitText('Deleted.');
+    await sleep(700);
+    check(!tasksOn(await theBoard(), today).some((task) => task.id === mine.id), 'the server no longer has it');
+    check(await page.eval(`!document.querySelector('[data-key="mt:${mine.id}"]')`), 'and it is gone from the day');
+    check(!(await boot(mine.name)).today.tasks.some((task) => task.id === mine.id), `and from ${mine.name}'s Today`);
+
+    // Someone checks it off while the manager's page still shows it open: it stays, and the page says why.
+    const raced = tasksOn(await theBoard(), today).find((task) => task.name && task.status === 'open');
+    check(!!raced, 'another open task today');
+    await page.click(buttonFor(raced.id));
+    await page.waitText('Delete this task?');
+    await api({ action: 'taskToggle', name: raced.name, id: raced.id, done: true });
+    await page.click('.sheet .btn', { text: 'Delete' });
+    await page.waitText("That one is already checked off, so it can't be deleted.");
+    await page.click('.sheet .btn', { text: 'Never mind' });
+    await sleep(500);
+    check(await page.eval(`!!document.querySelector('[data-key="mt:${raced.id}"].done')`), 'and the day now shows it done');
+
+    // An uncovered task, from the Uncovered card.
+    const late = await api({ action: 'mgrOneOffAdd', code: CODE, by: 'Max', title: 'Repaint the lobby', minutes: 60, weekOf: week, who: ['Ben'], day: 'Sun' });
+    check(late.ok && !late.placed.name, `a job on a day he can't work is uncovered (${JSON.stringify(late.placed)})`);
+    await openDaily(late.placed.date);
+    await page.waitText('Uncovered');
+    const uncovered = Number(await page.eval(`document.querySelector('.unc .chip').innerText`));
+    await page.noSideScroll('uncovered with Delete');
+    await page.shot('phone-manage-delete-uncovered');
+    await page.click('.unc ' + buttonFor('oneoff|' + late.id));
+    await page.waitText('Delete this task?');
+    check(await page.hasText("Repaint the lobby, nobody on it, "), 'the confirm says nobody has it');
+    check(await page.hasText("It's a one-off, so this takes it off for good."), 'and that a one-off is gone for good');
+    await page.click('.sheet .btn', { text: 'Delete' });
+    await page.waitText('Deleted.');
+    await page.gone('Repaint the lobby');
+    const left = await page.eval(`(document.querySelector('.unc .chip') || { innerText: '0' }).innerText`);
+    check(Number(left) === uncovered - 1, `the Uncovered count went down by one (${uncovered} to ${left})`);
+    check(!(await theBoard()).oneOffs.some((item) => item.id === late.id), 'and it is off the one-offs list');
+
+    // A project comes off that person's day and stays on the Projects tab.
+    const projects = (await boot('Ben')).projects.filter((item) => !item.takenBy);
+    const taken = await api({ action: 'projectTake', name: 'Ben', id: projects[0].id });
+    const projectRow = taken.today.tasks.find((task) => task.projectId === projects[0].id);
+    await openDaily(today);
+    await page.waitFor(buttonFor(projectRow.id));
+    await page.click(buttonFor(projectRow.id));
+    await page.waitText("This takes it off Ben's list. The project stays on the Projects tab.");
+    await page.click('.sheet .btn', { text: 'Delete' });
+    await page.waitText('Deleted.');
+    const after = await boot('Ben');
+    check(!after.today.tasks.some((task) => task.id === projectRow.id) && after.projects.some((item) => item.id === projects[0].id && !item.takenBy), "off Ben's list, and free for anyone to take");
+
+    // Narrow phone and desktop.
+    await page.viewport(320, 640, true);
+    await openDaily(today);
+    await page.noSideScroll('delete buttons, narrow phone');
+    await page.shot('narrow-manage-delete');
+    await page.viewport(1280, 800, false);
+    await openDaily(today);
+    await page.noSideScroll('delete buttons, desktop');
+    await page.shot('desktop-manage-delete');
+    await page.click('.wv-seg button', { text: 'Week view' });
+    await page.waitFor('.wv-grid');
+    await page.eval(`Object.assign(S.mgr.people, { Ana: true, Ben: true }); render();`);
+    await page.noSideScroll('delete buttons, desktop week');
+    await page.shot('desktop-manage-delete-week', { full: true });
+    await page.resetWorld();
   },
 
   /* Add to home screen: what the browser makes of the manifest. */

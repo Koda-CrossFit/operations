@@ -801,7 +801,7 @@ function matchWeek_(weekOf, keepRows, onlyTask) {
     input.oneOffs = [];
   }
   var end = addDays_(weekOf, 6);
-  // A missed task a manager deleted is still in its place, so nothing makes it again.
+  // A task a manager deleted is still in its place, so nothing makes it again.
   var removed = scheduleRowsAll_().filter(function (row) {
     return row.status === 'removed' && row.date >= weekOf && row.date <= end;
   });
@@ -2528,18 +2528,23 @@ function markAssigned_(rowId, by, had) {
   PropertiesService.getScriptProperties().setProperty(PROP_ASSIGNED_, String(now.getTime()));
 }
 
-/** A manager takes a missed task off the schedule: it no longer shows or counts as missed anywhere. It stays on the tab as 'removed', so matching doesn't make it again. */
+/**
+ * A manager takes a task off the schedule, whether it's on someone's list, uncovered or missed: it no longer
+ * shows or counts anywhere. It stays on the tab as 'removed', so matching doesn't make it again. Only that
+ * day's goes: a repeating task is back the next time it's due, and a project is still on the Projects list.
+ * A one-off is gone for good. Anything checked off stays, since it's the record of who did it.
+ */
 function apiMgrTaskRemove_(req) {
   var wanted = text_(req.id);
   var row = scheduleRows_().filter(function (candidate) {
     return candidate.id === wanted;
   })[0];
   if (!row) return { removed: false }; // already gone: a repeat tap or a retry
-  if (row.status !== 'missed') fail_('Only a missed task can be deleted here.');
+  if (row.status === 'done') fail_("That one is already checked off, so it can't be deleted.");
   updateRow_(TABS_.SCHEDULE, row._row, { Status: 'removed' });
   var item = row.oneOffId ? oneOffNamed_(row.oneOffId) : null;
   if (item && item.status !== 'deleted') updateRow_(TABS_.ONE_OFFS, item._row, { Status: 'deleted' });
-  log_(managerName_(req.by), 'missed task deleted', row.title + ' (' + row.date + (row.name ? ', ' + row.name : ', nobody on it') + ')');
+  log_(managerName_(req.by), row.status === 'missed' ? 'missed task deleted' : 'task deleted', row.title + ' (' + row.date + (row.name ? ', ' + row.name : ', nobody on it') + ')');
   return { removed: true };
 }
 

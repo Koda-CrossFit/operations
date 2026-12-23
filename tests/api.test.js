@@ -3745,7 +3745,7 @@ test('mgrTaskDone: a missed task nobody had is down as done by the manager', () 
   assert.deepStrictEqual([reply.task.doneBy, rowById(gas, nobodys.ID).Name], ['Mia', ''], 'down as Mia, and still with nobody on it');
 });
 
-test('mgrTaskRemove: a manager deletes a missed task, and only a missed one', () => {
+test('mgrTaskRemove: a manager deletes a missed task', () => {
   const gas = built();
   gas.setNow(at(TUE, '00:35'));
   gas.tick();
@@ -3774,10 +3774,8 @@ test('mgrTaskRemove: a manager deletes a missed task, and only a missed one', ()
   ok(gas.post({ action: 'mgrRebuild', code: CODE, weekOf: MON }));
   assert.deepStrictEqual(scheduleRows(gas).filter((row) => row.ID === missed[0].ID).map((row) => row.Status), ['removed'], 'nothing makes it again');
 
-  const open = scheduleRows(gas).find((row) => row.Status === 'open' && row.Date >= WED);
-  refused(gas.post({ action: 'mgrTaskRemove', code: CODE, id: open.ID, by: 'Mia' }), /Only a missed task can be deleted here/);
   ok(gas.post({ action: 'mgrTaskDone', code: CODE, id: missed[1].ID, by: 'Mia' }));
-  refused(gas.post({ action: 'mgrTaskRemove', code: CODE, id: missed[1].ID, by: 'Mia' }), /Only a missed task can be deleted here/, 'not once it is checked off');
+  refused(gas.post({ action: 'mgrTaskRemove', code: CODE, id: missed[1].ID, by: 'Mia' }), /already checked off/, 'not once it is checked off');
 });
 
 test('mgrTaskRemove: a deleted missed task with flex days is not made again by Re-run matching', () => {
@@ -3793,6 +3791,160 @@ test('mgrTaskRemove: a deleted missed task with flex days is not made again by R
   assert.deepStrictEqual(same.map((row) => [row.Status, row.Date]), [['removed', MON]], 'still just the removed row, not new work on today');
   const ids = scheduleRows(gas).map((row) => row.ID);
   assert.strictEqual(new Set(ids).size, ids.length, 'no ID twice');
+});
+
+const deleteTask = (gas, id, by) => ok(gas.post({ action: 'mgrTaskRemove', code: CODE, id, by: by || 'Mia' }));
+
+/** Everywhere a task can show: the managers' week, and what this person sees. */
+function placesShowing(gas, id, name) {
+  const board = ok(gas.get({ action: 'mgrBoard', code: CODE, weekOf: MON }));
+  const boot = ok(gas.get({ action: 'boot', name }));
+  const has = (tasks) => tasks.some((task) => task.id === id);
+  const places = [];
+  if (board.days.some((day) => day.groups.some((group) => has(group.tasks)) || has(day.uncovered))) places.push('board');
+  if (has(boot.today.tasks)) places.push('today');
+  if (has(boot.today.openTasks)) places.push('up for grabs');
+  if (boot.week.thisWeek.days.some((day) => has(day.tasks))) places.push('week');
+  return places;
+}
+
+test('mgrTaskRemove: a task on someone\'s list comes off that day, stays off, and is back the next week', () => {
+  const gas = built();
+  setSetting(gas, 'live', 'TRUE');
+  gas.setNow(at(TUE, '09:00'));
+  const id = `task|T01|${THU}`;
+  const row = rowById(gas, id);
+  assert.ok(row.Name && row.Status === 'open', 'someone has it, not done yet');
+  assert.deepStrictEqual(placesShowing(gas, id, row.Name), ['board', 'week']);
+  const load = () => ok(gas.get({ action: 'mgrBoard', code: CODE, weekOf: MON })).people.find((person) => person.name === row.Name).assignedMin;
+  const counts = () => ok(gas.get({ action: 'mgrOverview', code: CODE })).counts;
+  const before = { load: load(), counts: counts(), mail: gas.state.mail.length };
+
+  assert.deepStrictEqual(deleteTask(gas, id, 'Mia'), { ok: true, removed: true });
+  assert.deepStrictEqual(placesShowing(gas, id, row.Name), [], 'gone for the managers and for whoever had it');
+  assert.strictEqual(load(), before.load - row.Minutes, 'and it frees up their time');
+  assert.deepStrictEqual(counts(), { ...before.counts, open: before.counts.open - 1 });
+  assert.strictEqual(rowById(gas, `task|T01|${FRI}`).Status, 'open', 'the other days keep theirs');
+  const logged = gas.rows('Log').filter((line) => line.Action === 'task deleted');
+  assert.deepStrictEqual(logged.map((line) => [line.Who, line.Details]), [['Mia', `${row.Task} (${THU}, ${row.Name})`]]);
+  assert.deepStrictEqual(deleteTask(gas, id, 'Mia'), { ok: true, removed: false }, 'a repeat tap is fine');
+  refused(gas.post({ action: 'taskToggle', name: row.Name, id, done: true }), /can't find that task/, 'a phone that still shows it can\'t check it off');
+
+  ok(gas.post({ action: 'mgrRebuild', code: CODE, weekOf: MON, by: 'Mia' }));
+  ['09:10', '09:20'].forEach((time) => {
+    gas.setNow(at(TUE, time));
+    gas.tick();
+  });
+  assert.strictEqual(gas.state.mail.length, before.mail, 'nobody is emailed about it');
+  [THU, FRI].forEach((date) => {
+    gas.setNow(at(date, '00:35'));
+    gas.tick();
+  });
+  assert.strictEqual(rowById(gas, id).Status, 'removed', 'not made again, carried over or missed');
+  assert.deepStrictEqual(scheduleRows(gas).filter((one) => one['Task ID'] === 'T01' && one.Date === THU && one.Status !== 'removed'), [], 'and nothing takes its place');
+
+  submit(gas, null, NEXT_MON);
+  gas.setNow(at(FRI, '07:00'));
+  gas.tick();
+  assert.strictEqual(rowById(gas, 'task|T01|2026-11-19').Status, 'open', 'the next Thursday has it as usual');
+});
+
+test('mgrTaskRemove: an uncovered task is gone for good that day, so nobody can pick it up', () => {
+  const gas = built(['Ana']); // Tuesday has uncovered rows
+  gas.setNow(at(TUE, '09:00'));
+  const [gone, stays] = scheduleRows(gas).filter((row) => row.Status === 'open' && !row.Name && row.Date === TUE);
+  assert.ok(stays, 'two uncovered today');
+  assert.deepStrictEqual(placesShowing(gas, gone.ID, 'Ben'), ['board', 'up for grabs']);
+  const before = ok(gas.get({ action: 'mgrOverview', code: CODE })).counts;
+
+  deleteTask(gas, gone.ID, 'Max');
+  assert.deepStrictEqual(placesShowing(gas, gone.ID, 'Ben'), []);
+  assert.deepStrictEqual(placesShowing(gas, stays.ID, 'Ben'), ['board', 'up for grabs'], 'the other one is still there');
+  assert.deepStrictEqual(ok(gas.get({ action: 'mgrOverview', code: CODE })).counts, { ...before, uncovered: before.uncovered - 1 });
+  assert.ok(gas.rows('Log').some((line) => line.Action === 'task deleted' && line.Who === 'Max' && line.Details === `${gone.Task} (${TUE}, nobody on it)`));
+  refused(gas.post({ action: 'taskClaim', name: 'Ben', id: gone.ID }), /can't find that task/);
+
+  submit(gas, ['Ben', 'Cora', 'Dev']); // late, so they fill in around what's left
+  ok(gas.post({ action: 'mgrRebuild', code: CODE, weekOf: MON, by: 'Max' }));
+  assert.deepStrictEqual([rowById(gas, gone.ID).Status, rowById(gas, gone.ID).Name], ['removed', ''], 'late availability and a re-run leave it be');
+});
+
+test("mgrTaskRemove: a set person's task stays gone through a trip out of town and back", () => {
+  const gas = built();
+  gas.setNow(at(TUE, '09:00'));
+  const id = `set|T08|${THU}|Gus`;
+  assert.deepStrictEqual(placesShowing(gas, id, 'Gus'), ['board', 'week']);
+  deleteTask(gas, id);
+  const off = ok(gas.post({ action: 'timeOffAdd', name: 'Gus', from: THU, to: FRI }));
+  assert.deepStrictEqual(off.affected.map((item) => item.date), [FRI], "only Friday's needs cover");
+  const back = ok(gas.post({ action: 'timeOffRemove', name: 'Gus', id: off.id }));
+  assert.deepStrictEqual(back.restored.map((item) => item.date), [FRI], 'only the one still on comes back');
+  ok(gas.post({ action: 'mgrRebuild', code: CODE, weekOf: MON, by: 'Mia' }));
+  assert.strictEqual(rowById(gas, id).Status, 'removed');
+  assert.deepStrictEqual(placesShowing(gas, id, 'Gus'), []);
+});
+
+test('mgrTaskRemove: a task moved to another day, or another week, is not made again on its first day', () => {
+  const gas = built();
+  gas.setNow(at(TUE, '09:00'));
+  const ids = [`task|T01|${WED}`, `task|T01|${THU}`];
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Mia', id: ids[0], name: 'Max', date: FRI }));
+  ok(gas.post({ action: 'mgrAssign', code: CODE, by: 'Mia', id: ids[1], name: 'Max', date: NEXT_MON }));
+  ids.forEach((id) => deleteTask(gas, id));
+  ok(gas.post({ action: 'mgrRebuild', code: CODE, weekOf: MON, by: 'Mia' }));
+  ids.forEach((id) => assert.strictEqual(rowById(gas, id).Status, 'removed'));
+  assert.deepStrictEqual(scheduleRows(gas).filter((row) => row['Task ID'] === 'T01' && [WED, THU].includes(row.Date) && row.Status !== 'removed'), []);
+  submit(gas, null, NEXT_MON);
+  gas.setNow(at(FRI, '07:00'));
+  assert.deepStrictEqual(gas.tick().failed, []);
+  assert.strictEqual(rowById(gas, `task|T01|${NEXT_MON}`).Status, 'open', "next Monday's own one isn't mistaken for it");
+});
+
+test('mgrTaskRemove: a one-off is gone for good, and an email not sent yet never goes', () => {
+  const gas = built();
+  setSetting(gas, 'live', 'TRUE');
+  gas.setNow(at(TUE, '10:00'));
+  const added = ok(gas.post({ action: 'mgrOneOffAdd', code: CODE, by: 'Mia', title: 'Patch the back wall', minutes: 30, weekOf: MON, who: ['Ben'], day: 'Thu' }));
+  const kept = ok(gas.post({ action: 'mgrOneOffAdd', code: CODE, by: 'Mia', title: 'Oil the door hinges', minutes: 30, weekOf: MON, who: ['Ben'], day: 'Thu' }));
+  assert.strictEqual(added.placed.name, 'Ben');
+  deleteTask(gas, 'oneoff|' + added.id);
+  assert.deepStrictEqual(ok(gas.get({ action: 'boot', name: 'Ben' })).assigned.map((item) => item.title), ['Oil the door hinges'], 'no New mark for it');
+  gas.setNow(at(TUE, '10:06'));
+  assert.deepStrictEqual(gas.tick().failed, []);
+  const sent = gas.state.mail.filter((mail) => / gave you /.test(mail.subject));
+  assert.deepStrictEqual(sent.map((mail) => mail.subject), ['Mia gave you a task for Thu, Nov 12: Oil the door hinges'], 'only the one that is still on');
+  assert.strictEqual(gas.rows('One-Offs').find((row) => row.ID === added.id).Status, 'deleted');
+  const board = ok(gas.get({ action: 'mgrBoard', code: CODE, weekOf: MON }));
+  assert.deepStrictEqual(board.oneOffs.map((item) => item.id), [kept.id], 'off the one-offs list too');
+  ok(gas.post({ action: 'mgrRebuild', code: CODE, weekOf: MON, by: 'Mia' }));
+  assert.deepStrictEqual(placesShowing(gas, 'oneoff|' + added.id, 'Ben'), []);
+});
+
+test('mgrTaskRemove: a project comes off that person\'s day and can be taken again', () => {
+  const gas = built();
+  gas.setNow(at(TUE, '09:00'));
+  const project = ok(gas.post({ action: 'mgrProjectAdd', code: CODE, by: 'Max', title: 'Organize the red shelving' }));
+  const id = `project|${project.id}|${TUE}|Ben`;
+  ok(gas.post({ action: 'projectTake', name: 'Ben', id: project.id }));
+  assert.deepStrictEqual(placesShowing(gas, id, 'Ben'), ['board', 'today', 'week']);
+  deleteTask(gas, id);
+  assert.deepStrictEqual(placesShowing(gas, id, 'Ben'), []);
+  assert.deepStrictEqual(ok(gas.get({ action: 'mgrProjects', code: CODE })).open.map((item) => [item.title, item.takenBy]), [['Organize the red shelving', '']], 'the project itself is still on the list');
+  const again = ok(gas.post({ action: 'projectTake', name: 'Ben', id: project.id }));
+  assert.deepStrictEqual(again.today.tasks.filter((task) => task.kind === 'project').map((task) => task.id), [id + '|2'], 'the same person can take it again that day');
+  const ids = scheduleRows(gas).map((row) => row.ID);
+  assert.strictEqual(new Set(ids).size, ids.length, 'no ID twice');
+});
+
+test('mgrTaskRemove: a checked-off task stays, unless it gets unchecked', () => {
+  const gas = built();
+  const row = scheduleRows(gas).find((one) => one.Date === MON && one.Name && one.Source !== 'set');
+  gas.setNow(at(MON, '10:00'));
+  ok(gas.post({ action: 'taskToggle', name: row.Name, id: row.ID, done: true }));
+  refused(gas.post({ action: 'mgrTaskRemove', code: CODE, id: row.ID, by: 'Mia' }), /already checked off, so it can't be deleted/);
+  assert.strictEqual(rowById(gas, row.ID).Status, 'done');
+  ok(gas.post({ action: 'taskToggle', name: row.Name, id: row.ID, done: false }));
+  assert.strictEqual(deleteTask(gas, row.ID).removed, true);
 });
 
 /* ------------------------------------------------------------ repeating tasks ---- */

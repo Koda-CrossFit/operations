@@ -1009,7 +1009,7 @@ function isAway_(name, date) {
 }
 
 /**
- * The schedule everyone sees. A missed task a manager deleted stays on the tab as 'removed', so matching
+ * The schedule everyone sees. A task a manager deleted stays on the tab as 'removed', so matching
  * still knows it was there (scheduleRowsAll_) and doesn't make it again, but nothing else ever shows it.
  */
 function scheduleRows_() {
